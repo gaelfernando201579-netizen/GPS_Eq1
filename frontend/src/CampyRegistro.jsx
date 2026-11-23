@@ -41,7 +41,7 @@ function ReglasPassword({ valor }) {
 
 
 const CLASE_ERROR_CAMPO = 'ring-2 ring-red-500 border-2 border-red-500 focus:ring-red-500';
-const CLASE_ERROR_TEXTO = 'text-red-100 text-xs font-semibold px-3';
+const CLASE_ERROR_TEXTO = 'text-[#991b1b] text-xs font-semibold px-3';
 
 function detectarCampoError(mensaje = '') {
   const texto = String(mensaje).toLowerCase();

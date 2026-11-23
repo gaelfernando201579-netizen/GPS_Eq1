@@ -613,9 +613,11 @@ function App() {
       }
 
       try {
+        const tokenActivo = localStorage.getItem('campy_token') || tokenAuth;
+        if (!tokenActivo) return;
         // 1. Pedidos como cliente
         const respCliente = await fetch(`${API_URL}/api/pedidos`, {
-          headers: { Authorization: `Bearer ${tokenAuth}` },
+          headers: { Authorization: `Bearer ${tokenActivo}` },
           cache: 'no-store'
         });
         const datosCliente = await respCliente.json().catch(() => ({}));
@@ -653,7 +655,7 @@ function App() {
         // 2. Pedidos como vendedor
         if (usuarioActual.esVendedor) {
           const respVendedor = await fetch(`${API_URL}/api/pedidos/vendedor`, {
-            headers: { Authorization: `Bearer ${tokenAuth}` },
+            headers: { Authorization: `Bearer ${tokenActivo}` },
             cache: 'no-store'
           });
           const datosVendedor = await respVendedor.json().catch(() => ({}));
@@ -968,10 +970,11 @@ function App() {
   }, [tokenAuth, mostrarNotificacion]);
 
   const registrarComoRepartidor = async (datosRepartidor) => {
-    if (!tokenAuth) throw new Error('Inicia sesión para solicitar el rol.');
+    const token = localStorage.getItem('campy_token') || tokenAuth;
+    if (!token) throw new Error('Inicia sesión para solicitar el rol.');
     const respuesta = await fetch(`${API_URL}/api/solicitudes-repartidor`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenAuth}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(datosRepartidor)
     });
     const datos = await respuesta.json().catch(() => ({}));

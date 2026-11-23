@@ -476,7 +476,7 @@ async function consultarPedidos(req, res, campo) {
          AND p.oculto_por_retiro_vendedor = FALSE
 
        ORDER BY
-         p.fecha_pedido DESC,
+         COALESCE(rp.fecha_creacion, p.fecha_pedido) DESC,
          p.id_pedido DESC,
          d.id_producto`,
       [Number(req.usuario.id)]

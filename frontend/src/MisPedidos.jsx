@@ -27,6 +27,7 @@ const MisPedidos = ({
   onCalificacionGuardada = () => {}
 }) => {
 
+  const [filtroPedidos, setFiltroPedidos] = useState('todos'); // 'todos' | 'activos' | 'completados'
   const [errorConfirmacion, setErrorConfirmacion] = useState('');
   const [confirmandoId, setConfirmandoId] = useState(null);
 
@@ -58,6 +59,40 @@ const MisPedidos = ({
     if (estado === 'Entregado') return 3;
     return 0;
   };
+
+  const prioridadEstadoPedido = (ped) => {
+    if (ped.estado === 'En el punto de entrega') return 0;
+    if (ped.estado === 'En camino') return 1;
+    if (ped.estado === 'En preparación' || ped.estado === 'Aceptado') return 2;
+    if (ped.estado === 'Pendiente') return 3;
+    if (ped.estado === 'Entregado') return 4;
+    if (ped.estado === 'Cancelado') return 5;
+    return 6;
+  };
+
+  const pedidosOrdenados = [...pedidosVendedor].sort((a, b) => {
+    const prioA = prioridadEstadoPedido(a);
+    const prioB = prioridadEstadoPedido(b);
+    if (prioA !== prioB) return prioA - prioB;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  const totalEnCurso = pedidosVendedor.filter(
+    (p) => !['Entregado', 'Cancelado'].includes(p.estado)
+  ).length;
+  const totalEntregados = pedidosVendedor.filter(
+    (p) => p.estado === 'Entregado'
+  ).length;
+  const totalCancelados = pedidosVendedor.filter(
+    (p) => p.estado === 'Cancelado'
+  ).length;
+
+  const pedidosMostrados = pedidosOrdenados.filter((p) => {
+    if (filtroPedidos === 'activos') return !['Entregado', 'Cancelado'].includes(p.estado);
+    if (filtroPedidos === 'completados') return p.estado === 'Entregado';
+    if (filtroPedidos === 'cancelados') return p.estado === 'Cancelado';
+    return true;
+  });
 
   const enviarCalificacion = async (e) => {
     e.preventDefault();
@@ -104,7 +139,7 @@ const MisPedidos = ({
         </div>
 
         <div className="flex-1 overflow-y-auto pb-24 px-5 pt-4 hide-scrollbar">
-          <div className="flex justify-between items-center gap-2 mb-4">
+          <div className="flex justify-between items-center gap-2 mb-3">
             <h2 className="font-black text-xl text-gray-900 tracking-wide uppercase">Mis Pedidos</h2>
             <button
               type="button"
@@ -116,18 +151,73 @@ const MisPedidos = ({
             </button>
           </div>
 
+          {pedidosVendedor.length > 0 && (
+            <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-2xl mb-4">
+              <button
+                type="button"
+                onClick={() => setFiltroPedidos('todos')}
+                className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                  filtroPedidos === 'todos'
+                    ? 'bg-[#0A3895] text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Todos ({pedidosVendedor.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroPedidos('activos')}
+                className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                  filtroPedidos === 'activos'
+                    ? 'bg-[#FF8C00] text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                En curso ({totalEnCurso})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroPedidos('completados')}
+                className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                  filtroPedidos === 'completados'
+                    ? 'bg-[#22C55E] text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Entregados ({totalEntregados})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroPedidos('cancelados')}
+                className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                  filtroPedidos === 'cancelados'
+                    ? 'bg-red-600 text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Cancelados ({totalCancelados})
+              </button>
+            </div>
+          )}
+
           {cargandoPedidos && <p className="text-center text-gray-500 text-sm mb-3">Consultando pedidos...</p>}
           {errorPedidos && <p role="alert" className="text-red-600 text-sm mb-3">{errorPedidos}</p>}
           {errorConfirmacion && <p role="alert" className="text-red-600 text-sm mb-3">{errorConfirmacion}</p>}
-          {!cargandoPedidos && !errorPedidos && pedidosVendedor.length === 0 && (
+          {!cargandoPedidos && !errorPedidos && pedidosMostrados.length === 0 && (
             <div className="text-center bg-gray-50 p-6 rounded-3xl border border-gray-100">
               <span className="text-4xl mb-2 block">🛒</span>
-              <p className="text-gray-500 font-bold">Aún no tienes pedidos activos</p>
+              <p className="text-gray-500 font-bold">
+                {filtroPedidos === 'completados'
+                  ? 'Aún no tienes pedidos entregados'
+                  : filtroPedidos === 'activos'
+                  ? 'No tienes pedidos en curso'
+                  : 'Aún no tienes pedidos activos'}
+              </p>
               <p className="text-gray-400 text-xs mt-1">Ve al inicio para agregar productos.</p>
             </div>
           )}
 
-          {pedidosVendedor.map((entrega) => {
+          {pedidosMostrados.map((entrega) => {
             const indiceActual = obtenerIndiceEtapa(entrega.estado);
             const estaCancelado = entrega.estado === 'Cancelado';
             const estaEnElPunto = entrega.estado === 'En el punto de entrega';

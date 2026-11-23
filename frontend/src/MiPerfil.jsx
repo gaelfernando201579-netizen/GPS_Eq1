@@ -262,14 +262,50 @@ React.useEffect(() => {
   const formatearResumenHorario = (matriz) => {
     const claves = Object.keys(matriz || {});
     if (claves.length === 0) return 'Horario flexible';
+    const ordenDias = ['LUN', 'MAR', 'MIÉ', 'MIE', 'JUE', 'VIE', 'SÁB', 'SAB'];
     const porDia = {};
     claves.forEach((k) => {
       const [d, b] = k.split('_');
+      if (!d || !b) return;
       if (!porDia[d]) porDia[d] = [];
       porDia[d].push(b);
     });
-    return Object.entries(porDia)
-      .map(([d, bloques]) => `${d} (${bloques.join(', ')}h)`)
+    const diasOrdenados = Object.keys(porDia).sort(
+      (a, b) => ordenDias.indexOf(a) - ordenDias.indexOf(b)
+    );
+    return diasOrdenados
+      .map((d) => {
+        const intervalos = porDia[d]
+          .map((b) => {
+            const partes = b.split('-').map((n) => parseInt(n, 10));
+            if (partes.length === 2 && !isNaN(partes[0]) && !isNaN(partes[1])) {
+              return [partes[0], partes[1]];
+            }
+            if (partes.length === 1 && !isNaN(partes[0])) {
+              return [partes[0], partes[0] + 1];
+            }
+            return null;
+          })
+          .filter(Boolean)
+          .sort((a, b) => a[0] - b[0]);
+        const fusionados = [];
+        for (const [ini, fin] of intervalos) {
+          if (fusionados.length === 0) {
+            fusionados.push([ini, fin]);
+          } else {
+            const ultimo = fusionados[fusionados.length - 1];
+            if (ini <= ultimo[1]) {
+              ultimo[1] = Math.max(ultimo[1], fin);
+            } else {
+              fusionados.push([ini, fin]);
+            }
+          }
+        }
+        const textoRangos = fusionados
+          .map(([ini, fin]) => `${String(ini).padStart(2, '0')}:00 - ${String(fin).padStart(2, '0')}:00`)
+          .join(', ');
+        return `${d} (${textoRangos})`;
+      })
       .join(' • ');
   };
 

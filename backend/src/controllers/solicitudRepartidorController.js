@@ -62,3 +62,84 @@ export async function revisarSolicitudRepartidor(req,res) {
   }catch(e){await c.query('ROLLBACK').catch(()=>{});console.error('Revisando repartidor:',e);res.status(500).json({mensaje:'No se pudo revisar la solicitud.'});}
   finally{c.release();}
 }
+
+export async function listarRepartidoresActivos(req, res) {
+  try {
+    if (!await moderador(pool, id(req))) {
+      return res.status(403).json({ mensaje: 'Solo un moderador puede consultar repartidores.' });
+    }
+    const resultado = await pool.query(
+      `SELECT u.id_usuario, u.nombre, u.correo,
+              sr.numero_control, sr.zonas,
+              COUNT(DISTINCT pr.id_pedido)::integer AS total_entregas
+       FROM public.usuarios u
+       JOIN public.usuario_roles ur ON ur.id_usuario = u.id_usuario
+       JOIN public.roles r ON r.id_rol = ur.id_rol
+       LEFT JOIN public.solicitudes_repartidor sr ON sr.id_usuario = u.id_usuario
+       LEFT JOIN public.pedido_repartos pr ON pr.id_repartidor = u.id_usuario
+       WHERE LOWER(TRIM(r.nombre)) = 'repartidor'
+         AND LOWER(TRIM(u.estado)) = 'activo'
+       GROUP BY u.id_usuario, u.nombre, u.correo, sr.numero_control, sr.zonas
+       ORDER BY u.nombre, u.id_usuario`
+    );
+    return res.json(resultado.rows);
+  } catch (e) {
+    console.error('Error consultando repartidores activos:', e);
+    return res.status(500).json({ mensaje: 'No fue posible cargar los repartidores activos.' });
+  }
+}
+
+export async function quitarRolRepartidor(req, res) {
+  const moderadorId = id(req);
+  const repartidorId = Number(req.params.id);
+  if (!Number.isSafeInteger(repartidorId) || repartidorId <= 0) {
+    return res.status(400).json({ mensaje: 'Identificador de repartidor inválido.' });
+  }
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    if (!await moderador(c, moderadorId)) {
+      await c.query('ROLLBACK');
+      return res.status(403).json({ mensaje: 'Solo un moderador puede quitar repartidores.' });
+    }
+    const usuario = await c.query(
+      `SELECT id_usuario, nombre FROM public.usuarios WHERE id_usuario = $1 FOR UPDATE`,
+      [repartidorId]
+    );
+    if (!usuario.rowCount) {
+      await c.query('ROLLBACK');
+      return res.status(404).json({ mensaje: 'El usuario no existe.' });
+    }
+    const quitados = await c.query(
+      `DELETE FROM public.usuario_roles ur
+       USING public.roles r
+       WHERE ur.id_rol = r.id_rol AND ur.id_usuario = $1
+         AND LOWER(TRIM(r.nombre)) = 'repartidor'
+       RETURNING ur.id_usuario`,
+      [repartidorId]
+    );
+    if (!quitados.rowCount) {
+      await c.query('ROLLBACK');
+      return res.status(409).json({ mensaje: 'Esta cuenta ya no tiene el rol Repartidor. Actualiza la lista.' });
+    }
+    await c.query(
+      `UPDATE public.solicitudes_repartidor
+       SET estado = 'Rechazada',
+           comentario_revision = 'La autorización de repartidor fue retirada por moderación.',
+           id_moderador = $2, fecha_revision = NOW()
+       WHERE id_usuario = $1 AND estado = 'Aprobada'`,
+      [repartidorId, moderadorId]
+    );
+    await c.query('COMMIT');
+    return res.json({
+      mensaje: `Se retiró el rol Repartidor a ${usuario.rows[0].nombre}.`,
+      id_usuario: repartidorId
+    });
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {});
+    console.error('Error retirando rol de repartidor:', e);
+    return res.status(500).json({ mensaje: 'No se pudo retirar el rol Repartidor.' });
+  } finally {
+    c.release();
+  }
+}

@@ -118,7 +118,7 @@ export async function pendientes(req, res) {
     const resultado = await pool.query(
       `SELECT s.id_solicitud, s.id_usuario, u.nombre AS solicitante,
               u.correo, s.numero_control, s.nombre_tienda, s.giro,
-              s.ubicacion, s.horario_resumen, s.nota_horario,
+              s.ubicacion, s.matriz_horario, s.horario_resumen, s.nota_horario,
               s.estado, s.fecha_solicitud
        FROM public.solicitudes_vendedor s
        JOIN public.usuarios u ON u.id_usuario = s.id_usuario
@@ -203,7 +203,12 @@ export async function listarVendedoresActivos(req, res) {
     }
     const resultado = await pool.query(
       `SELECT u.id_usuario, u.nombre, u.correo,
-              COUNT(DISTINCT p.id_producto)::integer AS total_productos
+              COUNT(DISTINCT p.id_producto)::integer AS total_productos,
+              EXISTS (
+                SELECT 1 FROM public.usuario_roles ur2
+                JOIN public.roles r2 ON r2.id_rol = ur2.id_rol
+                WHERE ur2.id_usuario = u.id_usuario AND LOWER(TRIM(r2.nombre)) = 'repartidor'
+              ) AS es_repartidor
        FROM public.usuarios u
        JOIN public.usuario_roles ur ON ur.id_usuario = u.id_usuario
        JOIN public.roles r ON r.id_rol = ur.id_rol

@@ -56,7 +56,7 @@ textarea {
 
 /* Mensajes de error */
 
-:where(
+:is(
   p[role="alert"],
   div[role="alert"]
 ):not(.campy-toast) {
@@ -67,14 +67,14 @@ textarea {
     #fff1f2 0%,
     #fff7f7 100%
   );
-  color: #991b1b;
+  color: #991b1b !important;
   box-shadow:
     0 4px 16px rgba(239, 68, 68, 0.06);
 }
 
 /* Mensajes exitosos */
 
-:where(
+:is(
   p[role="status"],
   div[role="status"]
 ):not(.campy-toast) {
@@ -85,7 +85,7 @@ textarea {
     #f0fdf4 0%,
     #f7fff9 100%
   );
-  color: #166534;
+  color: #166534 !important;
   box-shadow:
     0 4px 16px rgba(34, 197, 94, 0.06);
 }

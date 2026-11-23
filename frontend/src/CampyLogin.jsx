@@ -48,7 +48,7 @@ function ReglasPassword({ valor }) {
 
 
 const CLASE_ERROR_CAMPO = 'ring-2 ring-red-500 border-2 border-red-500 bg-red-50 focus:ring-red-500';
-const CLASE_ERROR_TEXTO = 'text-red-100 text-xs font-semibold px-3 -mt-2';
+const CLASE_ERROR_TEXTO = 'text-[#991b1b] text-xs font-semibold px-3 -mt-2';
 
 function detectarCampoError(mensaje = '') {
   const texto = String(mensaje).toLowerCase();
@@ -181,13 +181,31 @@ const CampyLogin = ({ alIngresar }) => {
         else setError(datos.mensaje || 'No fue posible completar la solicitud.');
         return;
       }
+      let tokenFinal = datos.token || null;
+      let usuarioFinal = datos.usuario || null;
+
+      if (modoRegistro && !tokenFinal) {
+        try {
+          const respLogin = await fetch(`${baseUrl}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ correo: correo.trim(), password })
+          });
+          if (respLogin.ok) {
+            const datosLogin = await respLogin.json().catch(() => ({}));
+            tokenFinal = datosLogin.token || tokenFinal;
+            usuarioFinal = datosLogin.usuario || usuarioFinal;
+          }
+        } catch (_) {}
+      }
+
       alIngresar(
-        datos.usuario || {
+        usuarioFinal || {
           nombre: modoRegistro ? nombre.trim() : correo.split('@')[0],
           correo: correo.trim(),
           carrera: carreras.join(', ')
         },
-        datos.token
+        tokenFinal
       );
     } catch {
       setError('No fue posible conectar con CAMPY. Intenta nuevamente.');
@@ -496,9 +514,8 @@ const CampyLogin = ({ alIngresar }) => {
                 aria-describedby={modoRegistro ? 'requisitos-password-registro' : undefined}
                 className={`w-full bg-white rounded-full py-3.5 pl-5 pr-16 text-gray-800 text-sm font-medium outline-none focus:ring-2 focus:ring-orange-500 shadow-md ${erroresCampos.password ? CLASE_ERROR_CAMPO : ''}`}
                 required
-              aria-invalid={!!erroresCampos.password}
-                />
-                {erroresCampos.password && <p role="alert" className={CLASE_ERROR_TEXTO}>{erroresCampos.password}</p>}
+                aria-invalid={!!erroresCampos.password}
+              />
               {(
                 <div className="absolute inset-y-0 right-0 flex items-center pr-4">
                   <button
@@ -509,7 +526,7 @@ const CampyLogin = ({ alIngresar }) => {
                     aria-pressed={verPassword}
                     className="flex h-9 w-9 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-[#0A3895] focus:outline-none focus:ring-2 focus:ring-orange-500"
                   >
-{verPassword ? (
+                    {verPassword ? (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M3 3l18 18" />
                         <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
@@ -526,11 +543,12 @@ const CampyLogin = ({ alIngresar }) => {
                 </div>
               )}
             </div>
+            {erroresCampos.password && <p role="alert" className={CLASE_ERROR_TEXTO}>{erroresCampos.password}</p>}
 
             {modoRegistro && (
               <>
                 {password.length > 10 && (
-                  <p role="alert" className="text-xs text-red-200 font-semibold px-2">
+                  <p role="alert" className="text-xs text-[#991b1b] font-semibold px-2">
                     La contraseña no puede tener más de 10 caracteres.
                   </p>
                 )}
@@ -544,9 +562,8 @@ const CampyLogin = ({ alIngresar }) => {
                     aria-label="Confirmar contraseña"
                     className={`w-full bg-white rounded-full py-3.5 pl-5 pr-16 text-gray-800 text-sm font-medium outline-none focus:ring-2 focus:ring-orange-500 shadow-md ${erroresCampos.confirmarRegistro ? CLASE_ERROR_CAMPO : ''}`}
                     required
-                  aria-invalid={!!erroresCampos.confirmarRegistro}
-                />
-                {erroresCampos.confirmarRegistro && <p role="alert" className={CLASE_ERROR_TEXTO}>{erroresCampos.confirmarRegistro}</p>}
+                    aria-invalid={!!erroresCampos.confirmarRegistro}
+                  />
                   <div className="absolute inset-y-0 right-0 flex items-center pr-4">
                     <button
                       type="button"
@@ -559,8 +576,9 @@ const CampyLogin = ({ alIngresar }) => {
                     </button>
                   </div>
                 </div>
+                {erroresCampos.confirmarRegistro && <p role="alert" className={CLASE_ERROR_TEXTO}>{erroresCampos.confirmarRegistro}</p>}
                 {confirmarRegistro && (
-                  <p className={`text-xs px-2 font-semibold ${password === confirmarRegistro ? 'text-green-200' : 'text-amber-200'}`} role="status">
+                  <p className={`text-xs px-2 font-semibold ${password === confirmarRegistro ? 'text-[#166534]' : 'text-[#92400e]'}`} role="status">
                     {password === confirmarRegistro ? '✓ Las contraseñas coinciden.' : 'Las contraseñas todavía no coinciden.'}
                   </p>
                 )}

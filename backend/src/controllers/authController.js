@@ -233,9 +233,28 @@ export async function registro(req, res) {
       ]
     );
 
+    const usuarioCreado = resultado.rows[0];
+    let token = null;
+    if (process.env.JWT_SECRET && usuarioCreado?.id_usuario) {
+      token = jwt.sign(
+        {
+          id: usuarioCreado.id_usuario,
+          correo: usuarioCreado.correo
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: '7d' }
+      );
+    }
+
     return res.status(201).json({
       mensaje: 'Usuario registrado con éxito.',
-      usuario: resultado.rows[0]
+      token,
+      usuario: {
+        ...usuarioCreado,
+        esVendedor: false,
+        esRepartidor: false,
+        esModerador: false
+      }
     });
 
   } catch (error) {

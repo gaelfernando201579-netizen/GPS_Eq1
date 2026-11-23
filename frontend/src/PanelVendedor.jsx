@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import ComentarioEntrega from './ComentarioEntrega.jsx';
 import { EDIFICIOS_ITO } from './ubicacionesITO.js';
+import { supabase } from './config/supabase';
 import logoCampy from './assets/logo.png';
 
 const DIAS_SEMANA = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
@@ -191,6 +192,9 @@ const PanelVendedor = ({
   const [notaCancelacion, setNotaCancelacion] = useState('');
   const [errorCancelacion, setErrorCancelacion] = useState('');
   const [errorAccionPedido, setErrorAccionPedido] = useState('');
+  const [pedidoALiberar, setPedidoALiberar] = useState(null);
+  const [liberandoPedido, setLiberandoPedido] = useState(false);
+  const [filtroPedidosVendedor, setFiltroPedidosVendedor] = useState('todos'); // 'todos' | 'activos' | 'entregados' | 'cancelados'
 
   const alternarCeldaHorario = (dia, bloque) => {
     const clave = `${dia}_${bloque}`;
@@ -208,14 +212,50 @@ const PanelVendedor = ({
   const formatearResumenHorario = (matriz) => {
     const claves = Object.keys(matriz || {});
     if (claves.length === 0) return 'Horario flexible en campus';
+    const ordenDias = ['LUN', 'MAR', 'MIÉ', 'MIE', 'JUE', 'VIE', 'SÁB', 'SAB'];
     const porDia = {};
     claves.forEach((k) => {
       const [d, b] = k.split('_');
+      if (!d || !b) return;
       if (!porDia[d]) porDia[d] = [];
       porDia[d].push(b);
     });
-    return Object.entries(porDia)
-      .map(([d, bloques]) => `${d} (${bloques.join(', ')}h)`)
+    const diasOrdenados = Object.keys(porDia).sort(
+      (a, b) => ordenDias.indexOf(a) - ordenDias.indexOf(b)
+    );
+    return diasOrdenados
+      .map((d) => {
+        const intervalos = porDia[d]
+          .map((b) => {
+            const partes = b.split('-').map((n) => parseInt(n, 10));
+            if (partes.length === 2 && !isNaN(partes[0]) && !isNaN(partes[1])) {
+              return [partes[0], partes[1]];
+            }
+            if (partes.length === 1 && !isNaN(partes[0])) {
+              return [partes[0], partes[0] + 1];
+            }
+            return null;
+          })
+          .filter(Boolean)
+          .sort((a, b) => a[0] - b[0]);
+        const fusionados = [];
+        for (const [ini, fin] of intervalos) {
+          if (fusionados.length === 0) {
+            fusionados.push([ini, fin]);
+          } else {
+            const ultimo = fusionados[fusionados.length - 1];
+            if (ini <= ultimo[1]) {
+              ultimo[1] = Math.max(ultimo[1], fin);
+            } else {
+              fusionados.push([ini, fin]);
+            }
+          }
+        }
+        const textoRangos = fusionados
+          .map(([ini, fin]) => `${String(ini).padStart(2, '0')}:00 - ${String(fin).padStart(2, '0')}:00`)
+          .join(', ');
+        return `${d} (${textoRangos})`;
+      })
       .join(' • ');
   };
 
@@ -350,23 +390,64 @@ const PanelVendedor = ({
   const guardarProducto = async (e) => {
     e.preventDefault();
     if (!prodNombre.trim() || !prodPrecio || !prodCategoria || guardandoProductoRef.current) return;
-    guardandoProductoRef.current=true;
+    guardandoProductoRef.current = true;
     setSubiendoFoto(true);
+    setErrorProducto('');
     let urlImagenFinal = prodImagen;
     try {
       if (archivoFoto) {
         const token = localStorage.getItem('campy_token');
         if (!token) throw new Error('Inicia sesión para subir una foto.');
-        const formulario = new FormData();
-        formulario.append('foto', archivoFoto);
-        const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/foto`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: formulario
-        });
-        const datos = await respuesta.json().catch(() => ({}));
-        if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo subir la imagen.');
-        urlImagenFinal = datos.imagen_url;
+        let subidaExitosa = false;
+
+        // 1. Intentar subida por backend (/api/productos/foto)
+        try {
+          const formulario = new FormData();
+          formulario.append('foto', archivoFoto);
+          const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/foto`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: formulario
+          });
+          const datos = await respuesta.json().catch(() => ({}));
+          if (respuesta.ok && datos.imagen_url) {
+            urlImagenFinal = datos.imagen_url;
+            subidaExitosa = true;
+          } else if (respuesta.status !== 503 && respuesta.status !== 502) {
+            throw new Error(datos.mensaje || 'No se pudo subir la imagen.');
+          }
+        } catch (errBackend) {
+          if (!String(errBackend.message || '').includes('Storage') && !String(errBackend.message || '').includes('fetch')) {
+            throw errBackend;
+          }
+        }
+
+        // 2. Respaldo directo al bucket público "products" de Supabase Storage si Render no tiene SUPABASE_SERVICE_ROLE_KEY
+        if (!subidaExitosa) {
+          const ext = (archivoFoto.name?.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+          const idVend = usuario?.id_usuario || 'vendedor';
+          const rutaStorage = `fotos/${idVend}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          const { error: errUpload } = await supabase.storage
+            .from('products')
+            .upload(rutaStorage, archivoFoto, {
+              cacheControl: '3600',
+              upsert: false,
+              contentType: archivoFoto.type || 'image/jpeg'
+            });
+          if (errUpload) {
+            throw new Error('No se pudo subir la fotografía del producto.');
+          }
+          const { data: pubData } = supabase.storage.from('products').getPublicUrl(rutaStorage);
+          if (!pubData?.publicUrl) {
+            throw new Error('No se pudo obtener la URL pública de la fotografía.');
+          }
+          urlImagenFinal = pubData.publicUrl;
+        }
+      }
+
+      // Nunca enviar un data:image base64 como imagen_url porque el backend limita imagen_url a 1000 caracteres
+      if (typeof urlImagenFinal === 'string' && urlImagenFinal.startsWith('data:')) {
+        urlImagenFinal = '';
       }
 
       const datosVend = usuario?.datosVendedor || {};
@@ -396,7 +477,7 @@ const PanelVendedor = ({
       console.error('Error guardando producto:', err);
       setErrorProducto(err.message || 'Error al guardar el producto');
     } finally {
-      guardandoProductoRef.current=false;
+      guardandoProductoRef.current = false;
       setSubiendoFoto(false);
     }
   };
@@ -449,14 +530,25 @@ const PanelVendedor = ({
     }
   };
 
-  const liberarPedidoParaOtro = async (ped) => {
-    const motivo = window.prompt('¿Por qué no llegó el repartidor? Escribe al menos 8 caracteres.');
-    if (motivo === null) return;
-    if (motivo.trim().length < 8) { setErrorAccionPedido('Explica por qué no llegó el repartidor.'); return; }
-    if (!window.confirm('¿Liberar este pedido para que lo pueda tomar otro repartidor?')) return;
+  const liberarPedidoParaOtro = (ped) => {
     setErrorAccionPedido('');
-    try { await liberarReparto(ped.id, motivo.trim()); refrescarPedidos(); }
-    catch (e) { setErrorAccionPedido(e.message || 'No fue posible liberar el reparto.'); }
+    setPedidoALiberar(ped);
+  };
+
+  const confirmarLiberacionPedido = async () => {
+    if (!pedidoALiberar || liberandoPedido) return;
+    setLiberandoPedido(true);
+    setErrorAccionPedido('');
+    try {
+      await liberarReparto(pedidoALiberar.id, 'El repartidor no se presentó a recoger el pedido.');
+      setPedidoALiberar(null);
+      refrescarPedidos();
+    } catch (e) {
+      setErrorAccionPedido(e.message || 'No fue posible liberar el reparto.');
+      setPedidoALiberar(null);
+    } finally {
+      setLiberandoPedido(false);
+    }
   };
 
   const descartarAviso = async (id) => {
@@ -509,8 +601,8 @@ const PanelVendedor = ({
     setErrorProducto('');
     try {
       await eliminarProducto(producto.id);
-    } catch (error) {
-      setErrorProducto(error.message || 'No se pudo eliminar el producto.');
+    } catch (_) {
+      // La alerta flotante de notificación ya muestra si ocurrió un error
     }
   };
 
@@ -536,6 +628,35 @@ const PanelVendedor = ({
   const pedidosPendientesCount = pedidosVendedor.filter(
     (p) => p.estado !== 'Entregado' && p.estado !== 'Cancelado'
   ).length;
+  const pedidosEntregadosCount = pedidosVendedor.filter(
+    (p) => p.estado === 'Entregado'
+  ).length;
+  const pedidosCanceladosCount = pedidosVendedor.filter(
+    (p) => p.estado === 'Cancelado'
+  ).length;
+
+  const pedidosVendedorOrdenados = [...pedidosVendedor].sort((a, b) => {
+    const prio = (p) => {
+      if (p.estado === 'En el punto de entrega') return 0;
+      if (p.estado === 'En camino') return 1;
+      if (p.estado === 'En preparación' || p.estado === 'Aceptado') return 2;
+      if (p.estado === 'Pendiente') return 3;
+      if (p.estado === 'Entregado') return 4;
+      if (p.estado === 'Cancelado') return 5;
+      return 6;
+    };
+    const pa = prio(a);
+    const pb = prio(b);
+    if (pa !== pb) return pa - pb;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  const pedidosVendedorMostrados = pedidosVendedorOrdenados.filter((ped) => {
+    if (filtroPedidosVendedor === 'activos') return ped.estado !== 'Entregado' && ped.estado !== 'Cancelado';
+    if (filtroPedidosVendedor === 'entregados') return ped.estado === 'Entregado';
+    if (filtroPedidosVendedor === 'cancelados') return ped.estado === 'Cancelado';
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center font-sans">
@@ -765,16 +886,74 @@ const PanelVendedor = ({
               {cargandoPedidos && <p className="text-xs text-gray-500 mb-3">Consultando pedidos...</p>}
               {errorPedidos && <AvisoPanelCampy titulo="No se pudieron consultar los pedidos" mensaje={errorPedidos} className="mb-3" />}
               {errorAccionPedido && <AvisoPanelCampy titulo="No se pudo actualizar el pedido" mensaje={errorAccionPedido} onCerrar={() => setErrorAccionPedido('')} className="mb-3" />}
-              {pedidosVendedor.length === 0 ? (
+
+              {pedidosVendedor.length > 0 && (
+                <div className="grid grid-cols-4 gap-1 bg-white p-1 rounded-2xl border border-gray-200 shadow-2xs mb-4">
+                  <button
+                    type="button"
+                    onClick={() => setFiltroPedidosVendedor('todos')}
+                    className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                      filtroPedidosVendedor === 'todos'
+                        ? 'bg-[#0A3895] text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    Todos ({pedidosVendedor.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroPedidosVendedor('activos')}
+                    className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                      filtroPedidosVendedor === 'activos'
+                        ? 'bg-[#FF8C00] text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    En curso ({pedidosPendientesCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroPedidosVendedor('entregados')}
+                    className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                      filtroPedidosVendedor === 'entregados'
+                        ? 'bg-[#22C55E] text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    Entregados ({pedidosEntregadosCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroPedidosVendedor('cancelados')}
+                    className={`py-2 px-1 rounded-xl text-[10px] font-black transition-all ${
+                      filtroPedidosVendedor === 'cancelados'
+                        ? 'bg-red-600 text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    Cancelados ({pedidosCanceladosCount})
+                  </button>
+                </div>
+              )}
+
+              {pedidosVendedorMostrados.length === 0 ? (
                 !cargandoPedidos && !errorPedidos && (
                   <div className="bg-white rounded-3xl p-6 text-center border border-gray-100">
                     <span className="text-4xl block mb-2">📭</span>
-                    <p className="font-bold text-sm text-gray-700">No tienes pedidos registrados</p>
+                    <p className="font-bold text-sm text-gray-700">
+                      {filtroPedidosVendedor === 'activos'
+                        ? 'No tienes pedidos en curso'
+                        : filtroPedidosVendedor === 'entregados'
+                        ? 'Aún no tienes pedidos entregados'
+                        : filtroPedidosVendedor === 'cancelados'
+                        ? 'No tienes pedidos cancelados'
+                        : 'No tienes pedidos registrados'}
+                    </p>
                   </div>
                 )
               ) : (
                 <div className="flex flex-col gap-4">
-                  {pedidosVendedor.map((ped) => {
+                  {pedidosVendedorMostrados.map((ped) => {
                     const estaCancelado = ped.estado === 'Cancelado';
                     const estaEntregado = ped.estado === 'Entregado';
                     const esNuevoPendiente = ped.estado === 'Pendiente';
@@ -1488,11 +1667,20 @@ const PanelVendedor = ({
                 />
               </div>
 
+              {errorProducto && (
+                <AvisoPanelCampy
+                  titulo="No se pudo guardar el producto"
+                  mensaje={errorProducto}
+                  onCerrar={() => setErrorProducto('')}
+                />
+              )}
+
               <button
                 type="submit"
-                className="w-full bg-[#FF8C00] hover:bg-[#e67e00] text-white font-black text-sm py-3.5 rounded-xl shadow-lg mt-2"
+                disabled={subiendoFoto}
+                className="w-full bg-[#FF8C00] hover:bg-[#e67e00] text-white font-black text-sm py-3.5 rounded-xl shadow-lg mt-2 disabled:opacity-50"
               >
-                {productoEditandoId ? 'Guardar Cambios' : 'Publicar Producto'}
+                {subiendoFoto ? 'Subiendo y guardando...' : productoEditandoId ? 'Guardar Cambios' : 'Publicar Producto'}
               </button>
             </form>
           </div>
@@ -1640,6 +1828,52 @@ const PanelVendedor = ({
                 Guardar Cambios
               </button>
             </form>
+          </div>
+        )}
+
+        {/* MODAL PERSONALIZADO: LIBERAR PEDIDO PARA OTRO REPARTIDOR */}
+        {pedidoALiberar && (
+          <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-5">
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="titulo-liberar-pedido"
+              aria-describedby="descripcion-liberar-pedido"
+              className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 text-gray-900 animate-[fadeIn_0.2s_ease-out]"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-2xl mb-4 mx-auto">
+                🛵
+              </div>
+              <h3 id="titulo-liberar-pedido" className="text-lg font-black text-[#0A3895] text-center">
+                ¿Liberar pedido #{pedidoALiberar.id}?
+              </h3>
+              <p id="descripcion-liberar-pedido" className="text-xs text-gray-600 text-center mt-2 leading-relaxed">
+                ¿Quieres liberar este pedido para que lo pueda tomar otro repartidor disponible en el campus?
+              </p>
+              {pedidoALiberar.repartidorNombre && (
+                <p className="mt-3 text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2 text-center font-semibold">
+                  Repartidor actual: <span className="font-black">{pedidoALiberar.repartidorNombre}</span>
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-3 mt-6">
+                <button
+                  type="button"
+                  disabled={liberandoPedido}
+                  onClick={() => setPedidoALiberar(null)}
+                  className="py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black transition-colors disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={liberandoPedido}
+                  onClick={confirmarLiberacionPedido}
+                  className="py-3 rounded-xl bg-[#FF8C00] hover:bg-[#e67e00] text-white text-xs font-black shadow-md transition-colors disabled:opacity-50"
+                >
+                  {liberandoPedido ? 'Liberando...' : 'Sí, liberar'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

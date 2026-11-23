@@ -4,16 +4,16 @@ import { pool } from '../config/db.js';
 export async function reasignarReparto(req, res) {
   const pedido = Number(req.params.id);
   const vendedor = Number(req.usuario?.id);
-  const motivo = String(req.body?.motivo || '').trim();
+  const motivoRecibido = String(req.body?.motivo || '').trim();
+  const motivo = motivoRecibido || 'El repartidor no se presentó a recoger el pedido.';
 
   if (
     !Number.isSafeInteger(pedido) ||
     pedido < 1 ||
-    motivo.length < 8 ||
     motivo.length > 500
   ) {
     return res.status(400).json({
-      mensaje: 'Indica por qué no se presentó el repartidor (mínimo 8 caracteres).'
+      mensaje: 'Solicitud de liberación de reparto inválida.'
     });
   }
 
