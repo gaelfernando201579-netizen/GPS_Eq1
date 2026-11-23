@@ -393,6 +393,104 @@ export async function login(req, res) {
   }
 }
 
+// 2.B INICIO DE SESIÓN / SINCRONIZACIÓN OAUTH (GOOGLE / GITHUB)
+
+export async function loginOAuth(req, res) {
+  const { correo, nombre } = req.body ?? {};
+
+  if (
+    typeof correo !== 'string' ||
+    !correo.trim() ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo.trim())
+  ) {
+    return res.status(400).json({
+      mensaje: 'Correo de cuenta OAuth inválido.'
+    });
+  }
+
+  const correoLimpio = correo.trim().toLowerCase();
+  const nombreLimpio =
+    typeof nombre === 'string' && nombre.trim().length >= 3
+      ? nombre.trim().slice(0, 120)
+      : correoLimpio.split('@')[0].slice(0, 120);
+
+  try {
+    let resultado = await pool.query(
+      `SELECT id_usuario, nombre, correo, estado
+       FROM public.usuarios
+       WHERE LOWER(correo) = LOWER($1)
+       LIMIT 1`,
+      [correoLimpio]
+    );
+
+    let usuario = resultado.rows[0];
+
+    if (!usuario) {
+      const hashOAuth = await bcrypt.hash(crypto.randomUUID(), 10);
+      const insertado = await pool.query(
+        `INSERT INTO public.usuarios
+          (nombre, correo, contrasena_hash, telefono, tipo_comunidad, estado, fecha_registro)
+         VALUES ($1, $2, $3, '9510000000', 'Estudiante', 'Activo', CURRENT_TIMESTAMP)
+         RETURNING id_usuario, nombre, correo, estado`,
+        [nombreLimpio, correoLimpio, hashOAuth]
+      );
+      usuario = insertado.rows[0];
+    }
+
+    if (usuario.estado && usuario.estado.toLowerCase() !== 'activo') {
+      return res.status(403).json({
+        mensaje: 'Esta cuenta no está activa.'
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({
+        mensaje: 'Autenticación no configurada'
+      });
+    }
+
+    const consultaRoles = await pool.query(
+      `SELECT LOWER(TRIM(r.nombre)) AS nombre
+       FROM public.usuario_roles ur
+       JOIN public.roles r ON r.id_rol = ur.id_rol
+       WHERE ur.id_usuario = $1`,
+      [usuario.id_usuario]
+    );
+
+    const roles = consultaRoles.rows.map((fila) => fila.nombre);
+    const esVendedor = roles.includes('vendedor');
+    const esRepartidor = roles.includes('repartidor');
+    const esModerador = roles.includes('moderador');
+
+    const token = jwt.sign(
+      {
+        id: usuario.id_usuario,
+        correo: usuario.correo
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    return res.status(200).json({
+      mensaje: 'Inicio de sesión OAuth exitoso',
+      token,
+      usuario: {
+        id_usuario: usuario.id_usuario,
+        nombre: usuario.nombre,
+        correo: usuario.correo,
+        esVendedor,
+        esRepartidor,
+        esModerador
+      }
+    });
+  } catch (error) {
+    console.error('Error en loginOAuth:', error);
+    return res.status(500).json({
+      mensaje: 'No fue posible validar la cuenta OAuth'
+    });
+  }
+}
+
 // 3. SOLICITAR CÓDIGO DE RECUPERACIÓN
 
 export async function solicitarCodigoPassword(req, res) {

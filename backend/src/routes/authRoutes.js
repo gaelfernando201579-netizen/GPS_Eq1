@@ -3,6 +3,7 @@ import { Router } from 'express';
 
 import {
   login,
+  loginOAuth,
   registro,
   solicitarCodigoPassword,
   verificarCodigoPassword,
@@ -13,6 +14,7 @@ import {
 const router = Router();
 
 router.post('/login', login);
+router.post('/oauth', loginOAuth);
 router.post('/registro', registro);
 
 router.post('/recuperar-password/solicitar', solicitarCodigoPassword);

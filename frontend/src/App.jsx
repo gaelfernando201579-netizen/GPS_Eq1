@@ -229,6 +229,8 @@ function App() {
   const solicitudesModeradorRef = useRef(null);
   const productosCatalogoIdsRef = useRef(null);
   const misProductosIdsRef = useRef(null);
+  const oauthEnCursoRef = useRef(false);
+  const oauthCompletadoTsRef = useRef(0);
 
   // Persistir usuario y pantalla activa mientras exista sesión válida
   useEffect(() => {
@@ -304,6 +306,14 @@ function App() {
 
   const cargarUsuarioOAuth = useCallback(async (user) => {
     if (!user?.email) return;
+    // Evitar ejecuciones duplicadas simultáneas o repetidas en la misma redirección OAuth
+    const ahoraMs = Date.now();
+    if (oauthEnCursoRef.current || ahoraMs - oauthCompletadoTsRef.current < 8000) {
+      return;
+    }
+    oauthEnCursoRef.current = true;
+
+    const eraNuevoLoginOAuth = localStorage.getItem('campy_oauth_pendiente') === '1' || !localStorage.getItem('campy_token');
     const nombre = (user.user_metadata?.full_name || user.user_metadata?.name || user.email.split('@')[0] || 'Estudiante ITO').slice(0, 120);
     const correo = user.email.trim().toLowerCase();
     const carrera = 'Ingeniería en Sistemas Computacionales';
@@ -311,57 +321,90 @@ function App() {
       localStorage.removeItem('campy_oauth_pendiente');
     } catch (_) {}
 
-    // Sincronizar o iniciar sesión con el backend para obtener un JWT real y roles de Supabase
-    const passOAuth = 'Campy@2026';
     try {
-      let respLogin = await fetch(`${API_URL}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ correo, password: passOAuth })
-      });
-
-      if (!respLogin.ok) {
-        await fetch(`${API_URL}/api/auth/registro`, {
+      // 1. Usar el endpoint /api/auth/oauth del backend (genera JWT válido aunque el correo tenga otra contraseña)
+      try {
+        const respOAuth = await fetch(`${API_URL}/api/auth/oauth`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nombre: nombre.length >= 3 ? nombre : `${nombre} ITO`,
-            correo,
-            telefono: '9511234567',
-            password: passOAuth,
-            carrera
-          })
-        }).catch(() => {});
+          body: JSON.stringify({ correo, nombre })
+        });
+        if (respOAuth.ok) {
+          const datosOAuth = await respOAuth.json().catch(() => ({}));
+          if (datosOAuth?.token) {
+            oauthCompletadoTsRef.current = Date.now();
+            manejarIngreso(
+              datosOAuth.usuario || { nombre, correo, carrera },
+              datosOAuth.token
+            );
+            if (eraNuevoLoginOAuth) {
+              mostrarNotificacion('exito', 'Sesión iniciada', `Bienvenido(a), ${datosOAuth.usuario?.nombre || nombre}.`);
+            }
+            return;
+          }
+        }
+      } catch (_) {}
 
-        respLogin = await fetch(`${API_URL}/api/auth/login`, {
+      // 2. Respaldo con /api/auth/login o /api/auth/registro
+      const passOAuth = 'Campy@2026';
+      try {
+        let respLogin = await fetch(`${API_URL}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ correo, password: passOAuth })
         });
-      }
 
-      if (respLogin.ok) {
-        const datos = await respLogin.json().catch(() => ({}));
-        if (datos?.token) {
-          manejarIngreso(
-            datos.usuario || { nombre, correo, carrera },
-            datos.token
-          );
-          mostrarNotificacion('exito', 'Sesión iniciada', `Bienvenido(a), ${datos.usuario?.nombre || nombre}.`);
-          return;
+        if (!respLogin.ok) {
+          await fetch(`${API_URL}/api/auth/registro`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              nombre: nombre.length >= 3 ? nombre : `${nombre} ITO`,
+              correo,
+              telefono: '9511234567',
+              password: passOAuth,
+              carrera
+            })
+          }).catch(() => {});
+
+          respLogin = await fetch(`${API_URL}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ correo, password: passOAuth })
+          });
         }
-      }
-    } catch (_) {}
 
-    manejarIngreso(
-      {
-        nombre,
-        correo,
-        carrera: 'Ing. Sistemas Computacionales'
-      },
-      user.id
-    );
-    mostrarNotificacion('exito', 'Sesión iniciada', `Bienvenido(a), ${nombre}.`);
+        if (respLogin.ok) {
+          const datos = await respLogin.json().catch(() => ({}));
+          if (datos?.token) {
+            oauthCompletadoTsRef.current = Date.now();
+            manejarIngreso(
+              datos.usuario || { nombre, correo, carrera },
+              datos.token
+            );
+            if (eraNuevoLoginOAuth) {
+              mostrarNotificacion('exito', 'Sesión iniciada', `Bienvenido(a), ${datos.usuario?.nombre || nombre}.`);
+            }
+            return;
+          }
+        }
+      } catch (_) {}
+
+      oauthCompletadoTsRef.current = Date.now();
+      manejarIngreso(
+        {
+          nombre,
+          correo,
+          carrera: 'Ing. Sistemas Computacionales'
+        },
+        user.id
+      );
+      if (eraNuevoLoginOAuth) {
+        mostrarNotificacion('exito', 'Sesión iniciada', `Bienvenido(a), ${nombre}.`);
+      }
+    } finally {
+      oauthEnCursoRef.current = false;
+    }
   }, [manejarIngreso, mostrarNotificacion]);
 
   useEffect(() => {
@@ -522,6 +565,8 @@ function App() {
     localStorage.removeItem('campy_token');
     localStorage.removeItem('campy_usuario');
     localStorage.removeItem('campy_pantalla');
+    oauthEnCursoRef.current = false;
+    oauthCompletadoTsRef.current = 0;
     supabase.auth.signOut().catch(() => {});
     estadosPedidosClienteRef.current = null;
     estadosPedidosVendedorRef.current = null;

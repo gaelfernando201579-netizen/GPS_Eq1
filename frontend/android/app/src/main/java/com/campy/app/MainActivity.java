@@ -114,10 +114,11 @@ public class MainActivity extends BridgeActivity {
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
                     if (url != null && (url.contains("access_token=") || url.contains("code="))) {
-                        pendingOAuthUrl = url;
+                        pendingOAuthUrl = null;
                         view.postDelayed(() -> enviarCallbackAlWebView(url), 300);
                     } else if (pendingOAuthUrl != null && url != null && url.startsWith(obtenerAppUrlSegura())) {
                         final String oauthUrl = pendingOAuthUrl;
+                        pendingOAuthUrl = null;
                         view.postDelayed(() -> enviarCallbackAlWebView(oauthUrl), 350);
                     }
                 }
@@ -167,10 +168,7 @@ public class MainActivity extends BridgeActivity {
     private void manejarUrlOAuthInterceptada(final WebView view, final String url) {
         pendingOAuthUrl = url;
         final String appUrl = obtenerAppUrlSegura();
-        view.post(() -> {
-            view.loadUrl(appUrl);
-            view.postDelayed(() -> enviarCallbackAlWebView(url), 550);
-        });
+        view.post(() -> view.loadUrl(appUrl));
     }
 
     @Override
@@ -198,8 +196,7 @@ public class MainActivity extends BridgeActivity {
         final WebView webView = getBridge().getWebView();
         webView.post(() -> {
             String escaped = JSONObject.quote(url);
-            String js = "if (window.recibirCallbackOAuth) { window.recibirCallbackOAuth(" + escaped + "); } " +
-                        "window.dispatchEvent(new CustomEvent('campyOAuthCallback', { detail: { url: " + escaped + " } }));";
+            String js = "if (window.recibirCallbackOAuth) { window.recibirCallbackOAuth(" + escaped + "); }";
             webView.evaluateJavascript(js, null);
         });
     }

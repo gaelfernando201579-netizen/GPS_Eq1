@@ -156,7 +156,9 @@ const PanelVendedor = ({
   const [camaraAbierta, setCamaraAbierta] = useState(false);
   const [camaraCargando, setCamaraCargando] = useState(false);
   const [errorCamara, setErrorCamara] = useState('');
+  const [mostrarOpcionesFoto, setMostrarOpcionesFoto] = useState(false);
   const videoCamaraRef = useRef(null);
+  const inputGaleriaRef = useRef(null);
   useEffect(() => {
     let activo=true;
     fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/categorias`)
@@ -309,7 +311,10 @@ const PanelVendedor = ({
   }, [camaraAbierta]);
 
   useEffect(() => {
-    if (modalActivo !== 'producto') setCamaraAbierta(false);
+    if (modalActivo !== 'producto') {
+      setCamaraAbierta(false);
+      setMostrarOpcionesFoto(false);
+    }
   }, [modalActivo]);
 
   const capturarFoto = () => {
@@ -1324,12 +1329,19 @@ const PanelVendedor = ({
                 <div className="flex justify-between items-center mb-1">
                   <label className="text-[11px] font-bold text-gray-600">Imagen del Producto</label>
                   {prodImagen && (
-                    <button type="button" onClick={() => { setProdImagen(null); setArchivoFoto(null); }} className="text-[10px] font-bold text-red-500">
+                    <button type="button" onClick={() => { setProdImagen(null); setArchivoFoto(null); setMostrarOpcionesFoto(false); }} className="text-[10px] font-bold text-red-500">
                       Quitar imagen
                     </button>
                   )}
                 </div>
-                <label className="w-full h-28 border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:border-[#FF8C00] bg-gray-50 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCamaraAbierta(false);
+                    setMostrarOpcionesFoto((prev) => !prev);
+                  }}
+                  className="w-full h-28 border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:border-[#FF8C00] bg-gray-50 overflow-hidden"
+                >
                   {prodImagen ? (
                     <img src={prodImagen} alt="Preview" className="w-full h-full object-cover" />
                   ) : (
@@ -1338,15 +1350,48 @@ const PanelVendedor = ({
                       <span className="text-xs font-bold text-gray-500">Toca para subir o cambiar foto</span>
                     </>
                   )}
-                  <input type="file" accept="image/*" onChange={manejarSeleccionFoto} className="hidden" />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => { setErrorCamara(''); setCamaraAbierta(true); }}
-                  className="inline-flex items-center justify-center mt-2 bg-blue-50 text-[#0A3895] border border-blue-100 p-2 rounded-xl text-xs font-bold hover:bg-blue-100"
-                >
-                  📸 Tomar foto con la cámara
                 </button>
+                <input
+                  ref={inputGaleriaRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    setMostrarOpcionesFoto(false);
+                    manejarSeleccionFoto(e);
+                  }}
+                  className="hidden"
+                />
+                {mostrarOpcionesFoto && (
+                  <div className="mt-2.5 bg-gray-50 border border-gray-200 rounded-2xl p-3 flex flex-col gap-2 animate-[slideUp_0.2s_ease-out]">
+                    <p className="text-[11px] font-black text-[#0A3895] text-center">
+                      ¿Cómo deseas agregar la foto?
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMostrarOpcionesFoto(false);
+                          setCamaraAbierta(false);
+                          inputGaleriaRef.current?.click();
+                        }}
+                        className="flex items-center justify-center gap-1.5 bg-white text-gray-700 border border-gray-200 py-2.5 px-3 rounded-xl text-xs font-bold shadow-sm hover:border-[#FF8C00]"
+                      >
+                        🖼️ Ir a galería
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMostrarOpcionesFoto(false);
+                          setErrorCamara('');
+                          setCamaraAbierta(true);
+                        }}
+                        className="flex items-center justify-center gap-1.5 bg-[#0A3895] text-white py-2.5 px-3 rounded-xl text-xs font-bold shadow-sm hover:bg-[#082b75]"
+                      >
+                        📸 Tomar foto
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {camaraAbierta && (
                   <div className="mt-3 rounded-2xl border border-blue-100 bg-slate-900 p-3 space-y-3">
                     <p className="text-xs font-bold text-white">Cámara del producto</p>
