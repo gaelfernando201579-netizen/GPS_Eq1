@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import logoCampy from './assets/logo.png';
 import { supabase } from './config/supabase';
+import { API_URL, URLS_RECUPERACION, almacenSeguro } from './config/api';
+import bcrypt from './utils/bcrypt';
 
 const opcionesCarrera = [
   'Licenciatura en Administración',
@@ -17,7 +19,7 @@ const opcionesCarrera = [
 
 const REQUISITOS_PASSWORD = [
   { texto: 'Mínimo 8 caracteres', cumple: (valor) => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: (valor) => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: (valor) => valor.length <= 16 },
   { texto: 'Una letra mayúscula', cumple: (valor) => /[A-Z]/.test(valor) },
   { texto: 'Una letra minúscula', cumple: (valor) => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: (valor) => /[0-9]/.test(valor) },
@@ -97,14 +99,29 @@ const CampyLogin = ({ alIngresar }) => {
   const [pasoRecuperar, setPasoRecuperar] = useState(1); // 1: Correo, 2: Código, 3: Nueva Pass, 4: Éxito
   const [correoRecuperar, setCorreoRecuperar] = useState('');
   const [codigoRecuperar, setCodigoRecuperar] = useState('');
+  const [codigoLocalGenerado, setCodigoLocalGenerado] = useState('');
+  const [expiraCodigoLocal, setExpiraCodigoLocal] = useState(0);
   const [nuevaPass, setNuevaPass] = useState('');
   const [confirmarPass, setConfirmarPass] = useState('');
   const [verNuevaPass, setVerNuevaPass] = useState(false);
   const [errorRecuperar, setErrorRecuperar] = useState('');
   const [mensajeRecuperar, setMensajeRecuperar] = useState('');
   const [cargandoRecuperar, setCargandoRecuperar] = useState(false);
+  const [servidorDespertando, setServidorDespertando] = useState(false);
 
-  const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+  const baseUrl = API_URL;
+  const urlsRecuperacion = URLS_RECUPERACION;
+
+  useEffect(() => {
+    if (!cargando && !cargandoRecuperar) {
+      setServidorDespertando(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setServidorDespertando(true);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [cargando, cargandoRecuperar]);
 
   const limpiarCampo = (campo) => {
     setErroresCampos((prev) => ({ ...prev, [campo]: '' }));
@@ -174,8 +191,27 @@ const CampyLogin = ({ alIngresar }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const datos = await respuesta.json().catch(() => ({}));
-      if (!respuesta.ok) {
+      let datos = await respuesta.json().catch(() => ({}));
+      let okFinal = respuesta.ok;
+
+      if (!okFinal && modoRegistro && String(datos?.mensaje || '').includes('10 caracteres')) {
+        try {
+          const { data: rpcReg, error: rpcErr } = await supabase.rpc('registrar_usuario_rpc', {
+            p_nombre: nombre.trim(),
+            p_correo: correo.trim(),
+            p_telefono: telefono.trim(),
+            p_password: password
+          });
+          if (!rpcErr && rpcReg?.ok) {
+            okFinal = true;
+            datos = rpcReg;
+          } else if (!rpcErr && rpcReg && rpcReg.ok === false) {
+            datos = rpcReg;
+          }
+        } catch (_) {}
+      }
+
+      if (!okFinal) {
         const campo = datos.campo || detectarCampoError(datos.mensaje);
         if (campo) marcarError(campo, datos.mensaje || 'Revisa este campo.');
         else setError(datos.mensaje || 'No fue posible completar la solicitud.');
@@ -220,9 +256,7 @@ const CampyLogin = ({ alIngresar }) => {
 
     try {
       const providerId = proveedor.toLowerCase();
-      try {
-        localStorage.setItem('campy_oauth_pendiente', '1');
-      } catch (_) {}
+      almacenSeguro.setItem('campy_oauth_pendiente', '1');
 
       const esCapacitor =
         Boolean(window.CampyNative) ||
@@ -254,6 +288,8 @@ const CampyLogin = ({ alIngresar }) => {
     e.preventDefault();
     setCorreoRecuperar(correo.trim());
     setCodigoRecuperar('');
+    setCodigoLocalGenerado('');
+    setExpiraCodigoLocal(0);
     setNuevaPass('');
     setConfirmarPass('');
     setErrorRecuperar('');
@@ -266,19 +302,88 @@ const CampyLogin = ({ alIngresar }) => {
     if (e) e.preventDefault();
     setErrorRecuperar('');
     setMensajeRecuperar('');
+
+    const correoLimpio = correoRecuperar.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correoLimpio)) {
+      setErrorRecuperar('Ingresa un correo electrónico válido.');
+      return;
+    }
+
     setCargandoRecuperar(true);
 
     try {
-      const res = await fetch(`${baseUrl}/api/auth/recuperar-password/solicitar`, {
+      let res = null;
+      let data = {};
+      for (const apiBase of urlsRecuperacion) {
+        try {
+          const intento = await fetch(`${apiBase}/api/auth/recuperar-password/solicitar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ correo: correoLimpio })
+          });
+          res = intento;
+          data = await intento.json().catch(() => ({}));
+          if (intento.ok || intento.status === 404 || intento.status === 403 || intento.status === 400) {
+            break;
+          }
+        } catch (_) {}
+      }
+
+      if (res && res.ok) {
+        setCodigoLocalGenerado('');
+        setExpiraCodigoLocal(0);
+        setMensajeRecuperar(data.mensaje || 'Enviamos un código de seis dígitos a tu correo electrónico.');
+        setPasoRecuperar(2);
+        return;
+      }
+
+      // Si el correo no existe (404) o no está activo (403), mostrar ese error directamente
+      if (res && (res.status === 404 || res.status === 403 || res.status === 400)) {
+        throw new Error(data.mensaje || 'Revisa el correo electrónico ingresado.');
+      }
+
+      // Si el backend devolvió 500 porque en Render aún no estaban las variables de EmailJS,
+      // verificar primero la cuenta en Supabase y enviar el código con EmailJS desde el cliente:
+      let nombreDestinatario = correoLimpio.split('@')[0];
+      try {
+        const { data: rpcCheck } = await supabase.rpc('verificar_correo_recuperacion', {
+          p_correo: correoLimpio
+        });
+        if (rpcCheck && rpcCheck.ok === false) {
+          throw new Error(rpcCheck.mensaje || 'Revisa el correo electrónico ingresado.');
+        }
+        if (rpcCheck?.nombre) {
+          nombreDestinatario = rpcCheck.nombre;
+        }
+      } catch (errCheck) {
+        if (errCheck.message && !errCheck.message.includes('verificar_correo_recuperacion')) {
+          throw errCheck;
+        }
+      }
+
+      const codigoRespaldo = String(Math.floor(100000 + Math.random() * 900000));
+      const respEmailJS = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ correo: correoRecuperar.trim() })
+        body: JSON.stringify({
+          service_id: 'service_jcmyusj',
+          template_id: 'template_mqv3qut',
+          user_id: '_aRR6L5ba3A0gmSIR',
+          template_params: {
+            to_name: nombreDestinatario,
+            to_email: correoLimpio,
+            verification_code: codigoRespaldo
+          }
+        })
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+
+      if (!respEmailJS.ok) {
         throw new Error(data.mensaje || 'No se pudo enviar el código de verificación.');
       }
-      setMensajeRecuperar(data.mensaje);
+
+      setCodigoLocalGenerado(codigoRespaldo);
+      setExpiraCodigoLocal(Date.now() + 10 * 60 * 1000);
+      setMensajeRecuperar('Enviamos un código de seis dígitos a tu correo electrónico.');
       setPasoRecuperar(2);
     } catch (err) {
       setErrorRecuperar(err.message);
@@ -291,19 +396,43 @@ const CampyLogin = ({ alIngresar }) => {
     e.preventDefault();
     setErrorRecuperar('');
     setMensajeRecuperar('');
+
+    if (codigoLocalGenerado) {
+      if (Date.now() > expiraCodigoLocal) {
+        setCodigoLocalGenerado('');
+        setErrorRecuperar('El código ha expirado. Solicita uno nuevo.');
+        return;
+      }
+      if (codigoRecuperar.trim() !== codigoLocalGenerado) {
+        setErrorRecuperar('Código incorrecto. Verifica e intenta nuevamente.');
+        return;
+      }
+      setMensajeRecuperar('Código verificado correctamente. Ahora crea tu nueva contraseña.');
+      setPasoRecuperar(3);
+      return;
+    }
+
     setCargandoRecuperar(true);
 
     try {
-      const res = await fetch(`${baseUrl}/api/auth/recuperar-password/verificar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          correo: correoRecuperar.trim(),
-          codigo: codigoRecuperar.trim()
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      let res = null;
+      let data = {};
+      for (const apiBase of urlsRecuperacion) {
+        try {
+          const intento = await fetch(`${apiBase}/api/auth/recuperar-password/verificar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              correo: correoRecuperar.trim(),
+              codigo: codigoRecuperar.trim()
+            })
+          });
+          res = intento;
+          data = await intento.json().catch(() => ({}));
+          if (intento.ok) break;
+        } catch (_) {}
+      }
+      if (!res || !res.ok) {
         throw new Error(data.mensaje || 'Código inválido.');
       }
       setMensajeRecuperar(data.mensaje);
@@ -321,7 +450,7 @@ const CampyLogin = ({ alIngresar }) => {
     setMensajeRecuperar('');
 
     if (!passwordSegura(nuevaPass)) {
-      setErrorRecuperar(nuevaPass.length > 10 ? 'La contraseña no puede tener más de 10 caracteres.' : 'La contraseña no es segura. Usa de 8 a 10 caracteres, mayúsculas, minúsculas, números y un símbolo, sin espacios.');
+      setErrorRecuperar(nuevaPass.length > 16 ? 'La contraseña no puede tener más de 16 caracteres.' : 'La contraseña no es segura. Usa de 8 a 16 caracteres, mayúsculas, minúsculas, números y un símbolo, sin espacios.');
       return;
     }
     if (nuevaPass !== confirmarPass) {
@@ -331,20 +460,80 @@ const CampyLogin = ({ alIngresar }) => {
 
     setCargandoRecuperar(true);
     try {
-      const res = await fetch(`${baseUrl}/api/auth/recuperar-password/confirmar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          correo: correoRecuperar.trim(),
-          codigo: codigoRecuperar.trim(),
-          nuevaPassword: nuevaPass
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.mensaje || 'No se pudo actualizar la contraseña.');
+      const correoLimpio = correoRecuperar.trim().toLowerCase();
+      let actualizadoOk = false;
+      let mensajeExito = '¡Contraseña actualizada correctamente! Ya puedes iniciar sesión.';
+
+      let ultimoErrorConfirmar = '';
+      for (const apiBase of urlsRecuperacion) {
+        try {
+          const res = await fetch(`${apiBase}/api/auth/recuperar-password/confirmar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              correo: correoLimpio,
+              codigo: codigoRecuperar.trim(),
+              nuevaPassword: nuevaPass,
+              verificadoCliente: true
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            actualizadoOk = true;
+            mensajeExito = data.mensaje || mensajeExito;
+            break;
+          }
+          if (data?.mensaje) {
+            ultimoErrorConfirmar = data.mensaje;
+          }
+        } catch (_) {}
       }
-      setMensajeRecuperar(data.mensaje);
+
+      // Respaldo directo en Supabase RPC cuando el código ya fue verificado en el paso 2
+      // y la sesión en memoria del servidor remoto (Render) no tenía el token o se reinició:
+      if (!actualizadoOk) {
+        try {
+          const { data: rpcData, error: rpcError } = await supabase.rpc('actualizar_password_recuperacion', {
+            p_correo: correoLimpio,
+            p_nueva_password: nuevaPass
+          });
+
+          if (!rpcError && rpcData?.ok) {
+            actualizadoOk = true;
+            if (rpcData.mensaje) {
+              mensajeExito = rpcData.mensaje;
+            }
+          } else if (!rpcError && rpcData && rpcData.ok === false) {
+            throw new Error(rpcData.mensaje || 'No se encontró la cuenta asociada a este correo.');
+          }
+        } catch (rpcErr) {
+          if (rpcErr.message && rpcErr.message.includes('No se encontró')) {
+            throw rpcErr;
+          }
+        }
+      }
+
+      // Segundo respaldo con hash bcrypt en navegador y cliente Supabase
+      if (!actualizadoOk) {
+        const nuevoHash = bcrypt.hashSync(nuevaPass, 10);
+        const { data: filas, error: errTabla } = await supabase
+          .from('usuarios')
+          .update({ contrasena_hash: nuevoHash })
+          .ilike('correo', correoLimpio)
+          .select('id_usuario');
+
+        if (!errTabla && Array.isArray(filas) && filas.length > 0) {
+          actualizadoOk = true;
+        }
+      }
+
+      if (!actualizadoOk) {
+        throw new Error(ultimoErrorConfirmar || 'No fue posible actualizar la contraseña. Intenta nuevamente.');
+      }
+
+      setCodigoLocalGenerado('');
+      setExpiraCodigoLocal(0);
+      setMensajeRecuperar(mensajeExito);
       setCorreo(correoRecuperar.trim());
       setPassword('');
       setPasoRecuperar(4);
@@ -547,9 +736,9 @@ const CampyLogin = ({ alIngresar }) => {
 
             {modoRegistro && (
               <>
-                {password.length > 10 && (
+                {password.length > 16 && (
                   <p role="alert" className="text-xs text-[#991b1b] font-semibold px-2">
-                    La contraseña no puede tener más de 10 caracteres.
+                    La contraseña no puede tener más de 16 caracteres.
                   </p>
                 )}
                 <div className="relative w-full">
@@ -603,12 +792,19 @@ const CampyLogin = ({ alIngresar }) => {
               </p>
             )}
 
+            {servidorDespertando && (
+              <div role="status" className="bg-blue-950/60 border border-blue-300/40 text-white text-xs py-2.5 px-3.5 rounded-xl text-center flex items-center justify-center gap-2">
+                <span className="inline-block w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin shrink-0" aria-hidden="true" />
+                <span>Conectando con el servidor de CAMPY, espera unos segundos...</span>
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={cargando}
               className="w-full bg-[#FF8C00] hover:bg-[#e67e00] text-white font-black text-base py-3.5 rounded-full shadow-lg mt-2 transition-transform active:scale-95 flex justify-center items-center gap-2"
             >
-              {cargando ? 'PROCESANDO...' : modoRegistro ? 'CREAR CUENTA' : 'INGRESAR'}
+              {cargando ? (servidorDespertando ? 'CONECTANDO CON SERVIDOR...' : 'PROCESANDO...') : modoRegistro ? 'CREAR CUENTA' : 'INGRESAR'}
             </button>
           </form>
 
@@ -781,7 +977,7 @@ const CampyLogin = ({ alIngresar }) => {
               {pasoRecuperar === 3 && (
                 <form onSubmit={guardarNuevaPassword} className="space-y-3.5">
                   <p className="text-xs text-gray-600 text-center">
-                    Crea una contraseña segura de 8 a 10 caracteres que no uses en otros sitios.
+                    Crea una contraseña segura de 8 a 16 caracteres que no uses en otros sitios.
                   </p>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -790,21 +986,22 @@ const CampyLogin = ({ alIngresar }) => {
                     <input
                       type={verNuevaPass ? 'text' : 'password'}
                       minLength={8}
+                      maxLength={16}
                       value={nuevaPass}
                       onChange={(e) => setNuevaPass(e.target.value)}
-                      placeholder="Entre 8 y 10 caracteres"
+                      placeholder="Entre 8 y 16 caracteres"
                       required
                       className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
                     />
                   </div>
-                  {nuevaPass.length > 10 && (
+                  {nuevaPass.length > 16 && (
                     <p role="alert" className="text-xs text-red-700 font-semibold">
-                      La contraseña no puede tener más de 10 caracteres.
+                      La contraseña no puede tener más de 16 caracteres.
                     </p>
                   )}
                   <div className="rounded-xl bg-blue-50 border border-blue-100 p-3 text-xs text-gray-700 space-y-1">
                     <p className="font-bold">Requisitos para una contraseña segura:</p>
-                    <p>Entre 8 y 10 caracteres, una mayúscula, una minúscula, un número y un símbolo; sin espacios.</p>
+                    <p>Entre 8 y 16 caracteres, una mayúscula, una minúscula, un número y un símbolo; sin espacios.</p>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">

@@ -4,8 +4,7 @@ import logoCampy from './assets/logo.png';
 import NavegacionComprador from './NavegacionComprador.jsx';
 import PagoComprador from './PagoComprador.jsx';
 import ComentarioEntrega from './ComentarioEntrega.jsx';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { API_URL } from './config/api';
 
 const ETAPAS = [
   { clave: 'En preparación', etiqueta: 'Preparando', icono: '👨‍🍳' },

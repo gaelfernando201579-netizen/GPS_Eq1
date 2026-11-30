@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import logoCampy from './assets/logo.png';
+import { API_URL } from './config/api';
 
 const REQUISITOS_PASSWORD = [
   { texto: 'Mínimo 8 caracteres', cumple: (valor) => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: (valor) => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: (valor) => valor.length <= 16 },
   { texto: 'Una letra mayúscula', cumple: (valor) => /[A-Z]/.test(valor) },
   { texto: 'Una letra minúscula', cumple: (valor) => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: (valor) => /[0-9]/.test(valor) },
@@ -18,7 +19,7 @@ function ReglasPassword({ valor }) {
   return (
     <div className="rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-white" aria-label="Requisitos de contraseña">
       <p className="text-xs font-semibold mb-2">Contraseña segura</p>
-      <p className="text-[11px] text-white/75 mb-2">De 8 a 10 caracteres, combinando:</p>
+      <p className="text-[11px] text-white/75 mb-2">De 8 a 16 caracteres, combinando:</p>
       <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5">
         {REQUISITOS_PASSWORD.map((regla) => {
           const cumple = iniciado && regla.cumple(valor);
@@ -124,7 +125,7 @@ const CampyRegistro = ({ alRegistrar, volverAlLogin }) => {
     }
     setCargando(true);
     try {
-      const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth/registro`, {
+      const respuesta = await fetch(`${API_URL}/api/auth/registro`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nombre: nombre.trim(), correo: correo.trim(), telefono: telefono.trim(), password })
@@ -261,9 +262,9 @@ const CampyRegistro = ({ alRegistrar, volverAlLogin }) => {
             </div>
             {erroresCampos.password && <p role="alert" className={CLASE_ERROR_TEXTO}>{erroresCampos.password}</p>}
 
-            {password.length > 10 && (
+            {password.length > 16 && (
               <p className="text-xs text-red-200 font-semibold px-2">
-                La contraseña no puede tener más de 10 caracteres.
+                La contraseña no puede tener más de 16 caracteres.
               </p>
             )}
 

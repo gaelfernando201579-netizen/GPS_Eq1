@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import logoCampy from './assets/logo.png';
 import NavegacionComprador from './NavegacionComprador.jsx';
+import { API_URL } from './config/api';
 import imgTodo from './assets/TODO.png';
 import imgComida from './assets/comida.png';
 import imgPostres from './assets/postres.png';
@@ -13,6 +14,8 @@ import imgDulces from './assets/dulces.png';
 import imgCarrito from './assets/carrito.png';
 import { EDIFICIOS_ITO } from './ubicacionesITO.js';
 import { obtenerTarjetas } from './tarjetasDemo.js';
+
+const LIMITE_MAX_CARRITO = 50;
 
 const HomeComprador = ({
   productos = [],
@@ -49,7 +52,6 @@ const HomeComprador = ({
       return () => controlador.abort();
     }
 
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
     fetch(`${API_URL}/api/productos/${idProducto}/resenas`, { signal: controlador.signal })
       .then(async (respuesta) => {
         const datos = await respuesta.json().catch(() => null);
@@ -119,6 +121,7 @@ const HomeComprador = ({
   const [horarioEntrega, setHorarioEntrega] = useState('');
   const [guardandoPedido, setGuardandoPedido] = useState(false);
   const [errorPedido, setErrorPedido] = useState('');
+  const [avisoLimiteCarrito, setAvisoLimiteCarrito] = useState('');
   const [busqueda, setBusqueda] = useState('');
 
   const imagenCategoria = (categoria) => {
@@ -163,6 +166,20 @@ const HomeComprador = ({
   const manejarCantidad = (e, id, cambio) => {
     e.stopPropagation();
 
+    const totalActual = Object.values(carrito).reduce(
+      (acc, cant) => acc + Number(cant || 0),
+      0
+    );
+
+    if (cambio > 0 && totalActual + cambio > LIMITE_MAX_CARRITO) {
+      setAvisoLimiteCarrito(
+        `Has alcanzado el límite máximo de ${LIMITE_MAX_CARRITO} productos por pedido.`
+      );
+      return false;
+    }
+
+    setAvisoLimiteCarrito('');
+
     setCarrito((prev) => {
       const cantidadActual = prev[id] || 0;
       const nuevaCantidad = cantidadActual + cambio;
@@ -175,6 +192,7 @@ const HomeComprador = ({
 
       return { ...prev, [id]: nuevaCantidad };
     });
+    return true;
   };
 
   const abrirCarrito = () => {
@@ -182,8 +200,15 @@ const HomeComprador = ({
   };
 
   const realizarPago = () => {
+    if (totalArticulos > LIMITE_MAX_CARRITO) {
+      setAvisoLimiteCarrito(
+        `Solo puedes pedir hasta ${LIMITE_MAX_CARRITO} productos por pedido. Reduce la cantidad para continuar.`
+      );
+      return;
+    }
     if (Object.values(carrito).some((cantidad) => Number(cantidad) > 0)) {
       setErrorPedido('');
+      setAvisoLimiteCarrito('');
       setCarritoAbierto(false);
       setCheckoutAbierto(true);
     }
@@ -394,9 +419,26 @@ const HomeComprador = ({
             ))}
           </div>
 
-          <h2 className="font-black text-sm mt-4 mb-4 font-serif tracking-wider">
+          <h2 className="font-black text-sm mt-4 mb-3 font-serif tracking-wider">
             Disponible por ahora
           </h2>
+
+          {avisoLimiteCarrito && (
+            <div
+              role="alert"
+              className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 shadow-xs"
+            >
+              <span>⚠️ {avisoLimiteCarrito}</span>
+              <button
+                type="button"
+                onClick={() => setAvisoLimiteCarrito('')}
+                className="text-amber-700 font-black px-1.5"
+                aria-label="Cerrar aviso"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-col gap-4">
 
@@ -479,7 +521,17 @@ const HomeComprador = ({
                       </span>
                       <button
                         onClick={(e) => manejarCantidad(e, producto.id, 1)}
-                        className="bg-[#FF8C00] text-white w-6 h-6 rounded-full font-bold shadow-sm active:scale-90"
+                        disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                        title={
+                          totalArticulos >= LIMITE_MAX_CARRITO
+                            ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
+                            : 'Agregar una unidad'
+                        }
+                        className={`w-6 h-6 rounded-full font-bold shadow-sm transition-transform ${
+                          totalArticulos >= LIMITE_MAX_CARRITO
+                            ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                            : 'bg-[#FF8C00] text-white active:scale-90'
+                        }`}
                       >
                         +
                       </button>
@@ -487,7 +539,17 @@ const HomeComprador = ({
                   ) : (
                     <button
                       onClick={(e) => manejarCantidad(e, producto.id, 1)}
-                      className="bg-[#FF8C00] text-white w-8 h-8 rounded-full font-bold shadow-md active:scale-95"
+                      disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                      title={
+                        totalArticulos >= LIMITE_MAX_CARRITO
+                          ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
+                          : 'Agregar al carrito'
+                      }
+                      className={`w-8 h-8 rounded-full font-bold shadow-md transition-transform ${
+                        totalArticulos >= LIMITE_MAX_CARRITO
+                          ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                          : 'bg-[#FF8C00] text-white active:scale-95'
+                      }`}
                     >
                       +
                     </button>
@@ -598,8 +660,13 @@ const HomeComprador = ({
                               <button
                                 type="button"
                                 aria-label="Agregar una unidad"
+                                disabled={totalArticulos >= LIMITE_MAX_CARRITO}
                                 onClick={(e) => manejarCantidad(e, id, 1)}
-                                className="bg-[#FF8C00] text-white w-8 h-8 rounded-full font-bold"
+                                className={`w-8 h-8 rounded-full font-bold ${
+                                  totalArticulos >= LIMITE_MAX_CARRITO
+                                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                    : 'bg-[#FF8C00] text-white'
+                                }`}
                               >
                                 +
                               </button>
@@ -609,10 +676,24 @@ const HomeComprador = ({
                       })}
                   </div>
 
+                  {(avisoLimiteCarrito || totalArticulos >= LIMITE_MAX_CARRITO) && (
+                    <p
+                      role="alert"
+                      className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+                    >
+                      ⚠️ {avisoLimiteCarrito || `Has alcanzado el límite máximo de ${LIMITE_MAX_CARRITO} productos por pedido.`}
+                    </p>
+                  )}
+
                   <div className="flex justify-between items-center border-t border-gray-200 pt-4">
-                    <span className="font-bold text-gray-700">
-                      Total ({totalArticulos} productos)
-                    </span>
+                    <div>
+                      <span className="font-bold text-gray-700 block">
+                        Total ({totalArticulos} / {LIMITE_MAX_CARRITO} productos)
+                      </span>
+                      <span className="text-[11px] text-gray-400">
+                        Máximo {LIMITE_MAX_CARRITO} productos por pedido
+                      </span>
+                    </div>
                     <span className="font-black text-lg text-[#FF8C00]">
                       ${totalPrecio.toFixed(2)}
                     </span>
@@ -621,7 +702,8 @@ const HomeComprador = ({
                   <button
                     type="button"
                     onClick={realizarPago}
-                    className="w-full bg-[#FF8C00] text-white font-black py-3.5 rounded-xl"
+                    disabled={totalArticulos > LIMITE_MAX_CARRITO}
+                    className="w-full bg-[#FF8C00] text-white font-black py-3.5 rounded-xl disabled:opacity-50"
                   >
                     Continuar al pedido
                   </button>
@@ -1006,21 +1088,30 @@ const HomeComprador = ({
               <div className="shrink-0 border-t border-[#E5EAF3] bg-white px-5 pt-3 pb-6 shadow-[0_-8px_32px_rgba(18,38,72,0.08)]">
                 <button
                   type="button"
+                  disabled={totalArticulos >= LIMITE_MAX_CARRITO}
                   onClick={() => {
-                    manejarCantidad(
+                    const ok = manejarCantidad(
                       { stopPropagation: () => {} },
                       productoSeleccionado.id,
                       1
                     );
-                    setProductoSeleccionado(null);
+                    if (ok) setProductoSeleccionado(null);
                   }}
-                  className="flex w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#0A3895] to-[#1555B7] px-4 py-4 text-sm font-black text-white shadow-[0_8px_20px_rgba(10,56,149,0.25)] transition-transform hover:brightness-110 active:scale-[0.98]"
+                  className={`flex w-full items-center justify-center gap-3 rounded-2xl px-4 py-4 text-sm font-black text-white shadow-[0_8px_20px_rgba(10,56,149,0.25)] transition-transform ${
+                    totalArticulos >= LIMITE_MAX_CARRITO
+                      ? 'bg-gray-400 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-[#0A3895] to-[#1555B7] hover:brightness-110 active:scale-[0.98]'
+                  }`}
                 >
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M3 4h2l2.2 11h11.4l2-8H6" /><circle cx="10" cy="20" r="1" /><circle cx="18" cy="20" r="1" /><path d="M13 8v6m-3-3h6" />
                   </svg>
-                  Agregar al carrito
-                  <span className="ml-auto rounded-lg bg-white/15 px-2 py-1 text-[11px] font-bold">+1</span>
+                  {totalArticulos >= LIMITE_MAX_CARRITO
+                    ? `Límite alcanzado (${LIMITE_MAX_CARRITO} productos)`
+                    : 'Agregar al carrito'}
+                  <span className="ml-auto rounded-lg bg-white/15 px-2 py-1 text-[11px] font-bold">
+                    {totalArticulos}/{LIMITE_MAX_CARRITO}
+                  </span>
                 </button>
               </div>
             </div>

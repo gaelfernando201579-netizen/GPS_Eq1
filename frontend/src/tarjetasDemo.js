@@ -1,9 +1,8 @@
 
-const API_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { API_URL, obtenerTokenSesion } from './config/api';
 
 async function peticion(ruta, opciones = {}) {
-  const token = localStorage.getItem('campy_token');
+  const token = obtenerTokenSesion();
 
   if (!token) {
     throw new Error('Inicia sesión nuevamente.');

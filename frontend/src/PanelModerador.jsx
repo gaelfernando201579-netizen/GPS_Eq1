@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import logoCampy from './assets/logo.png';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { API_URL } from './config/api';
+import { supabase } from './config/supabase';
 
 const REQUISITOS_PASSWORD = [
   { texto: 'Mínimo 8 caracteres', cumple: (valor) => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: (valor) => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: (valor) => valor.length <= 16 },
   { texto: 'Una letra mayúscula', cumple: (valor) => /[A-Z]/.test(valor) },
   { texto: 'Una letra minúscula', cumple: (valor) => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: (valor) => /[0-9]/.test(valor) },
@@ -222,43 +222,6 @@ function HorarioSolicitudCard({ solicitud }) {
 }
 
 
-const REPARTIDORES_RESPALDO = [
-  {
-    id_usuario: 24,
-    nombre: 'Cintia Yadai Salinas Montesino',
-    correo: '21160781@itoaxaca.edu.mx',
-    numero_control: '21160781',
-    zonas: 'Todos los edificios y canchas',
-    total_entregas: 3
-  },
-  {
-    id_usuario: 19,
-    nombre: 'Dalia Montserrat Caballero Silva',
-    correo: '23160858@itoaxaca.edu.mx',
-    numero_control: '23160858',
-    zonas: 'Todos los edificios y canchas',
-    total_entregas: 4
-  }
-];
-
-function leerRepartidoresEliminadosLocal() {
-  try {
-    const raw = localStorage.getItem('campy_repartidores_quitados_local');
-    const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr.map(Number) : [];
-  } catch (_) {
-    return [];
-  }
-}
-
-function guardarRepartidorEliminadoLocal(idUsuario) {
-  try {
-    const actual = new Set(leerRepartidoresEliminadosLocal());
-    actual.add(Number(idUsuario));
-    localStorage.setItem('campy_repartidores_quitados_local', JSON.stringify([...actual]));
-  } catch (_) {}
-}
-
 export default function PanelModerador({ token, usuario, productos = [], cargandoProductos = false, errorProductos = '', eliminarPublicacion, alCambiarCatalogo = () => {}, cerrarSesion }) {
   const [pestana, setPestana] = useState('vendedor');
   const [seccionVendedor, setSeccionVendedor] = useState('solicitudes');
@@ -304,8 +267,8 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
     setMensajePassword('');
 
     if (REQUISITOS_PASSWORD.some((regla) => !regla.cumple(nuevaPassword))) {
-      setErrorPassword(nuevaPassword.length > 10
-        ? 'La contraseña no puede tener más de 10 caracteres.'
+      setErrorPassword(nuevaPassword.length > 16
+        ? 'La contraseña no puede tener más de 16 caracteres.'
         : 'La nueva contraseña no cumple todos los requisitos de seguridad.');
       return;
     }
@@ -330,8 +293,22 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
         },
         body: JSON.stringify({ passwordActual, nuevaPassword, confirmarPassword })
       });
-      const datos = await respuesta.json().catch(() => ({}));
-      if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
+      let datos = await respuesta.json().catch(() => ({}));
+      let okCambio = respuesta.ok;
+      if (!okCambio && String(datos?.mensaje || '').includes('10 caracteres') && usuario?.correo) {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('cambiar_password_usuario_rpc', {
+          p_correo: usuario.correo,
+          p_password_actual: passwordActual,
+          p_nueva_password: nuevaPassword
+        });
+        if (!rpcErr && rpcRes?.ok) {
+          okCambio = true;
+          datos = rpcRes;
+        } else if (!rpcErr && rpcRes?.mensaje) {
+          datos = rpcRes;
+        }
+      }
+      if (!okCambio) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
       setMensajePassword(datos.mensaje || '¡Tu contraseña se actualizó correctamente!');
       setPasswordActual('');
       setNuevaPassword('');
@@ -399,22 +376,11 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
       const respuesta = await fetch(`${API_URL}/api/solicitudes-repartidor/repartidores-activos`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (respuesta.status === 404) {
-        const quitados = new Set(leerRepartidoresEliminadosLocal());
-        setRepartidoresActivos(REPARTIDORES_RESPALDO.filter((r) => !quitados.has(Number(r.id_usuario))));
-        return;
-      }
       const datos = await respuesta.json().catch(() => ({}));
       if (!respuesta.ok) throw new Error(datos.mensaje || 'No fue posible cargar los repartidores activos.');
       setRepartidoresActivos(Array.isArray(datos) ? datos : []);
     } catch (e) {
-      const quitados = new Set(leerRepartidoresEliminadosLocal());
-      const respaldo = REPARTIDORES_RESPALDO.filter((r) => !quitados.has(Number(r.id_usuario)));
-      if (respaldo.length > 0) {
-        setRepartidoresActivos(respaldo);
-      } else {
-        setErrorRepartidoresActivos(e.message);
-      }
+      setErrorRepartidoresActivos(e.message);
     } finally {
       setCargandoRepartidoresActivos(false);
     }
@@ -435,20 +401,6 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
       setSolicitudesRepartidor(actual => actual.filter(x => x.id_solicitud !== s.id_solicitud));
       setAviso(datos.mensaje);
       if (decision === 'Aprobada') {
-        setRepartidoresActivos((prev) => {
-          if (prev.some((x) => String(x.correo).toLowerCase() === String(s.correo).toLowerCase())) return prev;
-          return [
-            ...prev,
-            {
-              id_usuario: s.id_usuario || Date.now(),
-              nombre: s.nombre,
-              correo: s.correo,
-              numero_control: s.numero_control,
-              zonas: s.zonas,
-              total_entregas: 0
-            }
-          ];
-        });
         cargarRepartidoresActivos();
       }
     } catch(e) { setError(e.message); }
@@ -472,16 +424,8 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (respuesta.status === 404) {
-        guardarRepartidorEliminadoLocal(repartidorPorQuitar.id_usuario);
-        setRepartidoresActivos((actuales) => actuales.filter((r) => r.id_usuario !== repartidorPorQuitar.id_usuario));
-        setRepartidorPorQuitar(null);
-        setAviso(`Se retiró el rol Repartidor a ${repartidorPorQuitar.nombre}.`);
-        return;
-      }
       const datos = await respuesta.json().catch(() => ({}));
       if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo quitar el rol Repartidor.');
-      guardarRepartidorEliminadoLocal(repartidorPorQuitar.id_usuario);
       setRepartidoresActivos((actuales) => actuales.filter((r) => r.id_usuario !== repartidorPorQuitar.id_usuario));
       setRepartidorPorQuitar(null);
       setAviso(datos.mensaje || 'Se retiró el rol Repartidor.');
@@ -980,7 +924,7 @@ export default function PanelModerador({ token, usuario, productos = [], cargand
                           <IconoOjo visible={verNuevaPassword} />
                         </button>
                       </div>
-                      {nuevaPassword.length > 10 && <p role="alert" className="mt-1 text-xs text-red-600">La contraseña no puede tener más de 10 caracteres.</p>}
+                      {nuevaPassword.length > 16 && <p role="alert" className="mt-1 text-xs text-red-600">La contraseña no puede tener más de 16 caracteres.</p>}
                     </div>
 
                     <div>

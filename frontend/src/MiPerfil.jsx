@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import logoCampy from './assets/logo.png';
 import NavegacionComprador from './NavegacionComprador.jsx';
 import { EDIFICIOS_ITO } from './ubicacionesITO.js';
+import { API_URL, obtenerTokenSesion } from './config/api';
+import { supabase } from './config/supabase';
 
 import FormularioTarjetaDemo from './FormularioTarjetaDemo.jsx';
 import {
@@ -13,10 +15,22 @@ import {
 
 const DIAS_SEMANA = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const BLOQUES_HORA = Array.from({length:11},(_,i)=>`${String(i+7).padStart(2,'0')}-${String(i+8).padStart(2,'0')}`);
+const OPCIONES_CARRERA = [
+  'Licenciatura en Administración',
+  'Contador Público',
+  'Ingeniería Civil',
+  'Ingeniería Eléctrica',
+  'Ingeniería Electrónica',
+  'Ingeniería en Gestión Empresarial',
+  'Ingeniería Industrial',
+  'Ingeniería Mecánica',
+  'Ingeniería Química',
+  'Ingeniería en Sistemas Computacionales'
+];
 
 const REGLAS_PASSWORD_PERFIL = [
   { texto: 'Mínimo 8 caracteres', cumple: valor => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: valor => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: valor => valor.length <= 16 },
   { texto: 'Una mayúscula', cumple: valor => /[A-Z]/.test(valor) },
   { texto: 'Una minúscula', cumple: valor => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: valor => /[0-9]/.test(valor) },
@@ -92,15 +106,29 @@ const MiPerfil = ({
     }
     setGuardandoPasswordPerfil(true);
     try {
-      const sesion = localStorage.getItem('campy_token') || token;
+      const sesion = obtenerTokenSesion() || token;
       if (!sesion) throw new Error('Inicia sesión nuevamente para cambiar tu contraseña.');
-      const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth/cambiar-password`, {
+      const respuesta = await fetch(`${API_URL}/api/auth/cambiar-password`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sesion}` },
         body: JSON.stringify({ passwordActual, nuevaPassword, confirmarPassword: confirmarPasswordNueva })
       });
-      const datos = await respuesta.json().catch(() => ({}));
-      if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
+      let datos = await respuesta.json().catch(() => ({}));
+      let okCambio = respuesta.ok;
+      if (!okCambio && String(datos?.mensaje || '').includes('10 caracteres') && usuario?.correo) {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('cambiar_password_usuario_rpc', {
+          p_correo: usuario.correo,
+          p_password_actual: passwordActual,
+          p_nueva_password: nuevaPassword
+        });
+        if (!rpcErr && rpcRes?.ok) {
+          okCambio = true;
+          datos = rpcRes;
+        } else if (!rpcErr && rpcRes?.mensaje) {
+          datos = rpcRes;
+        }
+      }
+      if (!okCambio) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
       setPasswordActual('');
       setNuevaPassword('');
       setConfirmarPasswordNueva('');
@@ -117,7 +145,7 @@ const MiPerfil = ({
     let activo=true;
     const consultar=async()=>{
       try {
-        const r=await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/solicitudes-repartidor/mia`,{
+        const r=await fetch(`${API_URL}/api/solicitudes-repartidor/mia`,{
           headers:{Authorization:`Bearer ${token}`}
         });
         const data=await r.json().catch(()=>({}));
@@ -225,14 +253,18 @@ React.useEffect(() => {
 
   // Estados para editar perfil básico de comprador
   const [nombreEdit, setNombreEdit] = useState(usuario?.nombre || '');
-  const [carreraEdit, setCarreraEdit] = useState(usuario?.carrera || 'Ing. Sistemas Computacionales');
+  const [carreraEdit, setCarreraEdit] = useState(
+    OPCIONES_CARRERA.includes(usuario?.carrera) ? usuario.carrera : ''
+  );
   const [telefonoEdit, setTelefonoEdit] = useState(usuario?.telefono || '');
 
   // Estados para Alta de Vendedor
   const [idControl, setIdControl] = useState(usuario?.datosVendedor?.identificacion || '');
   const [nombreVendedor, setNombreVendedor] = useState(usuario?.datosVendedor?.nombre || usuario?.nombre || '');
   const [giroVenta, setGiroVenta] = useState(usuario?.datosVendedor?.queVende || '');
-  const [ubicacionBase, setUbicacionBase] = useState(usuario?.datosVendedor?.ubicacion || 'Edificio L');
+  const [ubicacionBase, setUbicacionBase] = useState(
+    EDIFICIOS_ITO.includes(usuario?.datosVendedor?.ubicacion) ? usuario.datosVendedor.ubicacion : ''
+  );
   const [matrizHorario, setMatrizHorario] = useState(usuario?.datosVendedor?.matrizHorario || {});
   const [notaHorario, setNotaHorario] = useState(usuario?.datosVendedor?.notaHorario || '');
   const [errorHorario, setErrorHorario] = useState('');
@@ -322,6 +354,10 @@ React.useEffect(() => {
 
   const manejarAltaVendedor = async (e) => {
     e.preventDefault();
+    if (!EDIFICIOS_ITO.includes(ubicacionBase)) {
+      setErrorSolicitud('Selecciona un edificio válido del campus.');
+      return;
+    }
     if (Object.keys(matrizHorario).length === 0) {
       setErrorHorario('Selecciona al menos un bloque en la caja de horarios.');
       return;
@@ -398,13 +434,25 @@ React.useEffect(() => {
                 <h3 className="font-black text-[15px] text-gray-900 leading-tight mt-1">
                   {usuario?.nombre}
                 </h3>
-                <p className="text-gray-600 text-xs mt-0.5 font-medium">{usuario?.carrera}</p>
+                {usuario?.carrera ? (
+                  <p className="text-gray-600 text-xs mt-0.5 font-medium">{usuario.carrera}</p>
+                ) : (
+                  <p className="text-gray-400 text-xs mt-0.5 italic">Carrera no especificada</p>
+                )}
               </div>
             </div>
           </div>
 
           <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden mb-5">
-            <button onClick={() => setModalActivo('editar')} className="w-full flex items-center justify-between p-4 hover:bg-gray-50 transition-colors border-b border-gray-50">
+            <button
+              onClick={() => {
+                setNombreEdit(usuario?.nombre || '');
+                setCarreraEdit(OPCIONES_CARRERA.includes(usuario?.carrera) ? usuario.carrera : '');
+                setTelefonoEdit(usuario?.telefono || '');
+                setModalActivo('editar');
+              }}
+              className="w-full flex items-center justify-between p-4 hover:bg-gray-50 transition-colors border-b border-gray-50"
+            >
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-500 flex items-center justify-center text-lg">👤</div>
                 <span className="font-bold text-gray-700 text-sm">Editar Perfil</span>
@@ -626,15 +674,19 @@ React.useEffect(() => {
                 </div>
                 <div>
                   <label className="text-[10px] font-bold text-gray-600 block mb-1">Ubicación en Campus</label>
-                  <input
-                    type="text"
+                  <select
                     value={ubicacionBase}
                     onChange={(e) => setUbicacionBase(e.target.value)}
-                    placeholder="Ej. Edificio L"
-                    list="edificios-vendedor-ito"
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-800 outline-none focus:border-[#0A3895]"
                     required
-                  />
+                  >
+                    <option value="">Selecciona edificio</option>
+                    {EDIFICIOS_ITO.map((edificio) => (
+                      <option key={edificio} value={edificio}>
+                        {edificio}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -681,7 +733,6 @@ React.useEffect(() => {
                   ))}
                 </div>
 
-                <datalist id="edificios-vendedor-ito">{EDIFICIOS_ITO.map(l=><option key={l} value={l}/>)}</datalist>
                 <p className="text-[10px] text-[#0A3895] font-bold mt-2">Vista previa: {formatearResumenHorario(matrizHorario)}</p>
                 <div className="mt-2 flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-gray-200">
                   <span className="text-[9px] font-black text-[#0A3895] uppercase shrink-0">NOTAS:</span>
@@ -774,9 +825,44 @@ React.useEffect(() => {
             <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-6"></div>
             <h2 className="text-xl font-black text-[#0A3895] mb-6">Editar Perfil</h2>
             <form onSubmit={guardarPerfil} className="flex flex-col gap-4">
-              <input type="text" value={nombreEdit} onChange={(e) => setNombreEdit(e.target.value)} className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-bold text-gray-800 outline-none focus:border-blue-500" />
-              <input type="text" value={carreraEdit} onChange={(e) => setCarreraEdit(e.target.value)} className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium text-gray-600 outline-none focus:border-blue-500" />
-              <input type="tel" value={telefonoEdit} onChange={(e) => setTelefonoEdit(e.target.value)} placeholder="Número de teléfono" className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-500" />
+              <div>
+                <label className="text-xs font-bold text-gray-600 block mb-1">Nombre completo</label>
+                <input
+                  type="text"
+                  value={nombreEdit}
+                  onChange={(e) => setNombreEdit(e.target.value)}
+                  placeholder="Tu nombre completo"
+                  required
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-bold text-gray-800 outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-gray-600 block mb-1">Carrera</label>
+                <select
+                  value={carreraEdit}
+                  onChange={(e) => setCarreraEdit(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium text-gray-700 outline-none focus:border-blue-500"
+                >
+                  <option value="">Selecciona tu carrera</option>
+                  {OPCIONES_CARRERA.map((opcion) => (
+                    <option key={opcion} value={opcion}>
+                      {opcion}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-gray-600 block mb-1">Teléfono (10 dígitos)</label>
+                <input
+                  type="tel"
+                  value={telefonoEdit}
+                  onChange={(e) => setTelefonoEdit(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="Número de teléfono"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
+              </div>
               <button type="submit" className="w-full bg-[#0A3895] text-white font-bold py-4 rounded-xl shadow-lg mt-2 active:scale-95 transition-transform">Guardar Cambios</button>
             </form>
           </div>
@@ -825,7 +911,7 @@ React.useEffect(() => {
                     aria-label={mostrarPasswordNueva ? 'Ocultar nueva contraseña' : 'Ver nueva contraseña'}
                     className="absolute inset-y-0 right-2 px-2 text-gray-500"><OjoPasswordPerfil visible={mostrarPasswordNueva} /></button>
                 </div>
-                {nuevaPassword.length > 10 && <p id="cambio-password-aviso" className="text-xs text-red-700 mt-1" role="alert">Máximo 10 caracteres.</p>}
+                {nuevaPassword.length > 16 && <p id="cambio-password-aviso" className="text-xs text-red-700 mt-1" role="alert">Máximo 16 caracteres.</p>}
               </div>
               <div>
                 <label className="text-xs font-bold text-gray-700 block mb-1">Confirmar nueva contraseña</label>

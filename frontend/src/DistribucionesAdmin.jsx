@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-const API=import.meta.env.VITE_API_URL||'http://localhost:5000';
+import { API_URL as API } from './config/api';
 export default function DistribucionesAdmin({token}){
  const [items,setItems]=useState([]),[error,setError]=useState(''),[datos,setDatos]=useState({}),[ocupado,setOcupado]=useState(false);
  const cargar=async()=>{try{const r=await fetch(`${API}/api/admin/distribuciones`,{headers:{Authorization:`Bearer ${token}`}});const d=await r.json();if(!r.ok)throw Error(d.mensaje);setItems(d);}catch(e){setError(e.message);}};

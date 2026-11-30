@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import FormularioTarjetaDemo from './FormularioTarjetaDemo.jsx';
 import { obtenerTarjetas } from './tarjetasDemo.js';
+import { API_URL, obtenerTokenSesion } from './config/api';
 
 const BANCO = {
   banco: 'Banco CAMPY (pruebas)',
@@ -15,10 +16,8 @@ const dinero = monto =>
     currency: 'MXN'
   }).format(Number(monto) || 0);
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-
 async function consultarMetodoPago(pedidoId, metodo = 'GET', datos = null) {
-  const token = localStorage.getItem('campy_token');
+  const token = obtenerTokenSesion();
   if (!token) throw new Error('Inicia sesión para gestionar el pago.');
 
   const respuesta = await fetch(`${API_URL}/api/pedidos/${pedidoId}/metodo-pago`, {

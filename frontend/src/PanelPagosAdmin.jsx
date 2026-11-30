@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-const API=import.meta.env.VITE_API_URL||'http://localhost:5000';
+import { API_URL as API } from './config/api';
 export default function PanelPagosAdmin({token}){
  const [pagos,setPagos]=useState([]),[error,setError]=useState(''),[cargando,setCargando]=useState(false),[evidencia,setEvidencia]=useState({}),[motivos,setMotivos]=useState({}),[vista,setVista]=useState({}),[comision,setComision]=useState('');
  const cargar=async()=>{try{const r=await fetch(`${API}/api/admin/pagos/pendientes`,{headers:{Authorization:`Bearer ${token}`}});const d=await r.json();if(!r.ok)throw Error(d.mensaje);setPagos(d);}catch(e){setError(e.message);}};

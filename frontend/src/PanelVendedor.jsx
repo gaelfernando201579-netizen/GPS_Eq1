@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import ComentarioEntrega from './ComentarioEntrega.jsx';
 import { EDIFICIOS_ITO } from './ubicacionesITO.js';
 import { supabase } from './config/supabase';
+import { API_URL, obtenerTokenSesion } from './config/api';
 import logoCampy from './assets/logo.png';
 
 const DIAS_SEMANA = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
@@ -33,7 +34,7 @@ const AvisoPanelCampy = ({ titulo, mensaje, tipo = 'error', onCerrar, className 
 
 const REQUISITOS_PASSWORD_CUENTA = [
   { texto: 'Mínimo 8 caracteres', cumple: valor => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: valor => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: valor => valor.length <= 16 },
   { texto: 'Una mayúscula', cumple: valor => /[A-Z]/.test(valor) },
   { texto: 'Una minúscula', cumple: valor => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: valor => /[0-9]/.test(valor) },
@@ -119,9 +120,9 @@ const PanelVendedor = ({
     }
     setGuardandoPasswordCuenta(true);
     try {
-      const token = localStorage.getItem('campy_token');
+      const token = obtenerTokenSesion();
       if (!token) throw new Error('Inicia sesión nuevamente para cambiar tu contraseña.');
-      const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth/cambiar-password`, {
+      const respuesta = await fetch(`${API_URL}/api/auth/cambiar-password`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -130,8 +131,22 @@ const PanelVendedor = ({
           confirmarPassword: confirmarPasswordCuenta
         })
       });
-      const datos = await respuesta.json().catch(() => ({}));
-      if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo cambiar la contraseña.');
+      let datos = await respuesta.json().catch(() => ({}));
+      let okCambio = respuesta.ok;
+      if (!okCambio && String(datos?.mensaje || '').includes('10 caracteres') && usuario?.correo) {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('cambiar_password_usuario_rpc', {
+          p_correo: usuario.correo,
+          p_password_actual: passwordActualCuenta,
+          p_nueva_password: nuevaPasswordCuenta
+        });
+        if (!rpcErr && rpcRes?.ok) {
+          okCambio = true;
+          datos = rpcRes;
+        } else if (!rpcErr && rpcRes?.mensaje) {
+          datos = rpcRes;
+        }
+      }
+      if (!okCambio) throw new Error(datos.mensaje || 'No se pudo cambiar la contraseña.');
       setPasswordActualCuenta('');
       setNuevaPasswordCuenta('');
       setConfirmarPasswordCuenta('');
@@ -162,7 +177,7 @@ const PanelVendedor = ({
   const inputGaleriaRef = useRef(null);
   useEffect(() => {
     let activo=true;
-    fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/categorias`)
+    fetch(`${API_URL}/api/productos/categorias`)
       .then(async r => {if(!r.ok)throw new Error('Categorías no disponibles');return r.json();})
       .then(lista => {if(activo&&Array.isArray(lista)){
         setCategoriasDisponibles(lista);setProdCategoria(actual=>lista.includes(actual)?actual:(lista[0]||''));
@@ -175,7 +190,9 @@ const PanelVendedor = ({
   // Estados para editar datos y horario del vendedor
   const [nombreVendedor, setNombreVendedor] = useState(usuario?.datosVendedor?.nombre || usuario?.nombre || '');
   const [giroVenta, setGiroVenta] = useState(usuario?.datosVendedor?.queVende || '');
-  const [ubicacionBase, setUbicacionBase] = useState(usuario?.datosVendedor?.ubicacion || 'Edificio L');
+  const [ubicacionBase, setUbicacionBase] = useState(
+    EDIFICIOS_ITO.includes(usuario?.datosVendedor?.ubicacion) ? usuario.datosVendedor.ubicacion : ''
+  );
   const [matrizHorario, setMatrizHorario] = useState(usuario?.datosVendedor?.matrizHorario || {});
   const [notaHorario, setNotaHorario] = useState(usuario?.datosVendedor?.notaHorario || '');
 
@@ -396,7 +413,7 @@ const PanelVendedor = ({
     let urlImagenFinal = prodImagen;
     try {
       if (archivoFoto) {
-        const token = localStorage.getItem('campy_token');
+        const token = obtenerTokenSesion();
         if (!token) throw new Error('Inicia sesión para subir una foto.');
         let subidaExitosa = false;
 
@@ -404,7 +421,7 @@ const PanelVendedor = ({
         try {
           const formulario = new FormData();
           formulario.append('foto', archivoFoto);
-          const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/foto`, {
+          const respuesta = await fetch(`${API_URL}/api/productos/foto`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
             body: formulario
@@ -553,8 +570,8 @@ const PanelVendedor = ({
 
   const descartarAviso = async (id) => {
     try {
-      const token = localStorage.getItem('campy_token');
-      const r = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/productos/mis-avisos/${id}/descartar`, {
+      const token = obtenerTokenSesion();
+      const r = await fetch(`${API_URL}/api/productos/mis-avisos/${id}/descartar`, {
         method:'POST',headers:{Authorization:`Bearer ${token}`}
       });
       if (!r.ok) throw new Error('No se pudo descartar el aviso.');
@@ -609,10 +626,9 @@ const PanelVendedor = ({
   React.useEffect(() => {
     if (tabActiva !== 'cuenta') return;
     let activo = true;
-    const token = localStorage.getItem('campy_token');
+    const token = obtenerTokenSesion();
     if (!token) return;
-    const url = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    fetch(`${url}/api/productos/mis-avisos`, {
+    fetch(`${API_URL}/api/productos/mis-avisos`, {
       headers: { Authorization: `Bearer ${token}` }
     }).then(async respuesta => {
       if (!respuesta.ok) throw new Error('No se pudieron cargar los avisos.');
@@ -1341,7 +1357,7 @@ const PanelVendedor = ({
                     <OjoContrasenaCuenta visible={verNuevaPasswordCuenta}/>
                   </button>
                 </div>
-                {nuevaPasswordCuenta.length > 10 && <p className="mt-1 text-xs font-semibold text-red-700">La contraseña no puede tener más de 10 caracteres.</p>}
+                {nuevaPasswordCuenta.length > 16 && <p className="mt-1 text-xs font-semibold text-red-700">La contraseña no puede tener más de 16 caracteres.</p>}
               </div>
               <div>
                 <label className="text-xs font-bold text-gray-700 block mb-1">Confirmar nueva contraseña</label>
@@ -1766,18 +1782,22 @@ const PanelVendedor = ({
                 </div>
                 <div>
                   <label className="text-[11px] font-bold text-gray-600 block mb-1">Ubicación ITO</label>
-                  <input
-                    type="text"
+                  <select
                     value={ubicacionBase}
-                    list="edificios-vendedor-panel"
                     onChange={(e) => setUbicacionBase(e.target.value)}
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-800 outline-none focus:border-[#0A3895]"
                     required
-                  />
+                  >
+                    <option value="">Selecciona edificio</option>
+                    {EDIFICIOS_ITO.map((edificio) => (
+                      <option key={edificio} value={edificio}>
+                        {edificio}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <datalist id="edificios-vendedor-panel">{EDIFICIOS_ITO.map(l=><option key={l} value={l}/>)}</datalist>
               <div className="bg-[#F4F7FD] border border-blue-100 rounded-2xl p-3">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-[11px] font-black text-[#0A3895] uppercase">Organizador de Horarios</span>

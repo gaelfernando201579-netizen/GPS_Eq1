@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import logoCampy from './assets/logo.png';
 import ComentarioEntrega from './ComentarioEntrega.jsx';
+import { API_URL, obtenerTokenSesion } from './config/api';
+import { supabase } from './config/supabase';
 
 const REQUISITOS_PASSWORD_REPARTIDOR = [
   { texto: 'Mínimo 8 caracteres', cumple: valor => valor.length >= 8 },
-  { texto: 'Máximo 10 caracteres', cumple: valor => valor.length <= 10 },
+  { texto: 'Máximo 16 caracteres', cumple: valor => valor.length <= 16 },
   { texto: 'Una mayúscula', cumple: valor => /[A-Z]/.test(valor) },
   { texto: 'Una minúscula', cumple: valor => /[a-z]/.test(valor) },
   { texto: 'Un número', cumple: valor => /[0-9]/.test(valor) },
@@ -75,8 +77,8 @@ const PanelRepartidor = ({
       return;
     }
     if (!REQUISITOS_PASSWORD_REPARTIDOR.every(regla => regla.cumple(nuevaPassword))) {
-      setErrorPassword(nuevaPassword.length > 10
-        ? 'La contraseña no puede tener más de 10 caracteres.'
+      setErrorPassword(nuevaPassword.length > 16
+        ? 'La contraseña no puede tener más de 16 caracteres.'
         : 'La nueva contraseña debe cumplir todos los requisitos.');
       return;
     }
@@ -91,10 +93,10 @@ const PanelRepartidor = ({
 
     setGuardandoPassword(true);
     try {
-      const token = localStorage.getItem('campy_token');
+      const token = obtenerTokenSesion();
       if (!token) throw new Error('Inicia sesión nuevamente para cambiar tu contraseña.');
 
-      const respuesta = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth/cambiar-password`, {
+      const respuesta = await fetch(`${API_URL}/api/auth/cambiar-password`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -102,8 +104,22 @@ const PanelRepartidor = ({
         },
         body: JSON.stringify({ passwordActual, nuevaPassword, confirmarPassword })
       });
-      const datos = await respuesta.json().catch(() => ({}));
-      if (!respuesta.ok) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
+      let datos = await respuesta.json().catch(() => ({}));
+      let okCambio = respuesta.ok;
+      if (!okCambio && String(datos?.mensaje || '').includes('10 caracteres') && usuario?.correo) {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('cambiar_password_usuario_rpc', {
+          p_correo: usuario.correo,
+          p_password_actual: passwordActual,
+          p_nueva_password: nuevaPassword
+        });
+        if (!rpcErr && rpcRes?.ok) {
+          okCambio = true;
+          datos = rpcRes;
+        } else if (!rpcErr && rpcRes?.mensaje) {
+          datos = rpcRes;
+        }
+      }
+      if (!okCambio) throw new Error(datos.mensaje || 'No se pudo actualizar la contraseña.');
 
       setPasswordActual('');
       setNuevaPassword('');
@@ -194,7 +210,11 @@ const PanelRepartidor = ({
                 </span>
               </div>
               <p className="text-white/80 text-[11px] mt-0.5 font-medium">
-                {tabActiva === 'disponibles' ? 'Pedidos disponibles para recolectar' : 'Mis entregas en curso'}
+                {tabActiva === 'disponibles'
+                  ? 'Pedidos disponibles para recolectar'
+                  : tabActiva === 'activos'
+                  ? 'Mis entregas en curso'
+                  : 'Mi perfil de repartidor'}
               </p>
             </div>
             <img src={logoCampy} alt="Logo" className="w-12 h-auto drop-shadow-md" />
@@ -230,19 +250,6 @@ const PanelRepartidor = ({
               </div>
             </div>
           </div>
-
-          <button type="button" onClick={volverAModoCliente}
-            className="w-full bg-[#0A3895] text-white font-black rounded-2xl py-3.5 mb-5 shadow-lg border-2 border-white text-xs">
-            🛒 Regresar al catálogo de comprador
-          </button>
-
-          <button
-            type="button"
-            onClick={abrirCambioPassword}
-            className="w-full bg-white border border-gray-200 text-[#0A3895] font-bold text-xs py-3.5 rounded-2xl hover:bg-blue-50 transition-colors flex items-center justify-center gap-2 mb-5"
-          >
-            <span aria-hidden="true">🔒</span> Cambiar contraseña
-          </button>
 
           {/* ================= PESTAÑA 1: BOLSA DE PEDIDOS DISPONIBLES (ESTILO UBER) ================= */}
           {tabActiva === 'disponibles' && (
@@ -328,21 +335,6 @@ const PanelRepartidor = ({
                   ))}
                 </div>
               )}
-
-              <div className="flex flex-col gap-2.5 mt-4">
-                <button
-                  onClick={volverAModoCliente}
-                  className="w-full bg-white border border-gray-200 text-gray-600 font-bold text-xs py-3.5 rounded-2xl hover:bg-gray-50 transition-colors"
-                >
-                  🛒 Volver al catálogo como Comprador
-                </button>
-                <button
-                  onClick={cerrarSesion}
-                  className="w-full bg-[#FFF0F0] text-[#FF4D4D] font-bold text-xs py-3.5 rounded-2xl hover:bg-[#FFE5E5] transition-colors border border-[#FFE5E5]"
-                >
-                  Cerrar Sesión
-                </button>
-              </div>
             </>
           )}
 
@@ -448,6 +440,61 @@ const PanelRepartidor = ({
               )}
             </>
           )}
+
+          {/* ================= PESTAÑA 3: PERFIL DEL REPARTIDOR ================= */}
+          {tabActiva === 'perfil' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <p className="text-xs font-black text-[#0A3895] uppercase tracking-wider mb-3">
+                  Información de Repartidor
+                </p>
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <p className="text-gray-400 font-medium">Nombre</p>
+                    <p className="font-bold text-gray-900 text-sm break-words">{nombreRepartidor}</p>
+                  </div>
+                  {usuario?.correo && (
+                    <div>
+                      <p className="text-gray-400 font-medium">Correo electrónico</p>
+                      <p className="font-bold text-gray-800 break-all">{usuario.correo}</p>
+                    </div>
+                  )}
+                  <div>
+                    <p className="text-gray-400 font-medium">Zonas de cobertura</p>
+                    <p className="font-bold text-gray-800">
+                      {usuario?.datosRepartidor?.zonas || 'Todos los edificios y canchas del campus'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={abrirCambioPassword}
+                  className="w-full bg-white border border-gray-200 text-[#0A3895] font-bold text-xs py-4 rounded-2xl hover:bg-blue-50 transition-colors flex items-center justify-center gap-2 shadow-xs"
+                >
+                  <span aria-hidden="true">🔒</span> Cambiar contraseña
+                </button>
+
+                <button
+                  type="button"
+                  onClick={volverAModoCliente}
+                  className="w-full bg-[#0A3895] hover:bg-[#082b75] text-white font-black text-xs py-4 rounded-2xl shadow-md transition-colors flex items-center justify-center gap-2"
+                >
+                  <span aria-hidden="true">🛒</span> Volver al modo comprador
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cerrarSesion}
+                  className="w-full bg-[#FFF0F0] text-[#FF4D4D] font-bold text-xs py-4 rounded-2xl hover:bg-[#FFE5E5] transition-colors border border-[#FFE5E5] flex items-center justify-center gap-2"
+                >
+                  Cerrar Sesión
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* CAMBIAR CONTRASEÑA DEL REPARTIDOR */}
@@ -497,8 +544,8 @@ const PanelRepartidor = ({
                       <OjoPasswordRepartidor visible={verNuevaPassword} />
                     </button>
                   </div>
-                  {nuevaPassword.length > 10 && (
-                    <p role="alert" className="mt-1 text-xs font-semibold text-red-700">La contraseña no puede tener más de 10 caracteres.</p>
+                  {nuevaPassword.length > 16 && (
+                    <p role="alert" className="mt-1 text-xs font-semibold text-red-700">La contraseña no puede tener más de 16 caracteres.</p>
                   )}
                 </div>
 
@@ -560,7 +607,7 @@ const PanelRepartidor = ({
         )}
 
         {/* MENÚ INFERIOR EXCLUSIVO DEL REPARTIDOR */}
-        <div className="absolute bottom-0 w-full bg-white rounded-t-[30px] shadow-[0_-10px_20px_rgba(0,0,0,0.06)] px-12 py-2 flex justify-around items-end pb-5 z-20">
+        <div className="absolute bottom-0 w-full bg-white rounded-t-[30px] shadow-[0_-10px_20px_rgba(0,0,0,0.06)] px-6 py-2 flex justify-around items-end pb-5 z-20">
           <button
             type="button"
             onClick={() => { setTabActiva('disponibles'); actualizar(); }}
@@ -606,6 +653,25 @@ const PanelRepartidor = ({
             )}
             <span className={`text-[10px] font-bold mt-1 ${tabActiva === 'activos' ? 'text-[#0A3895]' : 'text-gray-400'}`}>
               Mis Entregas
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTabActiva('perfil')}
+            className="flex flex-col items-center cursor-pointer relative"
+          >
+            <div
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${
+                tabActiva === 'perfil'
+                  ? 'bg-[#0A3895] shadow-lg -mt-5 border-4 border-white text-white text-xl'
+                  : 'text-gray-400 text-2xl'
+              }`}
+            >
+              👤
+            </div>
+            <span className={`text-[10px] font-bold mt-1 ${tabActiva === 'perfil' ? 'text-[#0A3895]' : 'text-gray-400'}`}>
+              Perfil
             </span>
           </button>
         </div>

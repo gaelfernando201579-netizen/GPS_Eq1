@@ -8,8 +8,7 @@ import PanelVendedor from './PanelVendedor';
 import PanelRepartidor from './PanelRepartidor';
 import PanelModerador from './PanelModerador';
 import { supabase } from './config/supabase';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { API_URL, almacenSeguro, obtenerTokenSesion } from './config/api';
 
 const USUARIO_VACIO = {
   nombre: '',
@@ -24,10 +23,10 @@ const USUARIO_VACIO = {
 
 function leerUsuarioPersistido() {
   try {
-    if (localStorage.getItem('campy_sesion_activa_v3') !== 'true') {
+    if (almacenSeguro.getItem('campy_sesion_activa_v3') !== 'true') {
       return USUARIO_VACIO;
     }
-    const guardado = localStorage.getItem('campy_usuario');
+    const guardado = almacenSeguro.getItem('campy_usuario');
     if (!guardado) return USUARIO_VACIO;
     const parseado = JSON.parse(guardado);
     if (!parseado || typeof parseado.correo !== 'string' || !parseado.correo.trim()) {
@@ -41,8 +40,8 @@ function leerUsuarioPersistido() {
 
 function tieneSesionValidaGuardada() {
   try {
-    const activa = localStorage.getItem('campy_sesion_activa_v3') === 'true';
-    const token = localStorage.getItem('campy_token');
+    const activa = almacenSeguro.getItem('campy_sesion_activa_v3') === 'true';
+    const token = obtenerTokenSesion();
     const usuario = leerUsuarioPersistido();
     return Boolean(activa && token && usuario.correo);
   } catch {
@@ -52,15 +51,13 @@ function tieneSesionValidaGuardada() {
 
 function obtenerPantallaInicial() {
   if (!tieneSesionValidaGuardada()) {
-    try {
-      localStorage.removeItem('campy_token');
-      localStorage.removeItem('campy_usuario');
-      localStorage.removeItem('campy_pantalla');
-    } catch (_) {}
+    almacenSeguro.removeItem('campy_token');
+    almacenSeguro.removeItem('campy_usuario');
+    almacenSeguro.removeItem('campy_pantalla');
     return 'login';
   }
   const usuario = leerUsuarioPersistido();
-  const pantallaGuardada = localStorage.getItem('campy_pantalla');
+  const pantallaGuardada = almacenSeguro.getItem('campy_pantalla');
   const pantallasValidas = ['home', 'pedidos', 'perfil', 'vendedor', 'repartidor', 'moderador'];
   if (pantallasValidas.includes(pantallaGuardada)) {
     if (pantallaGuardada === 'moderador' && !usuario.esModerador) return 'home';
@@ -197,10 +194,11 @@ function App() {
   const [pantallaActual, setPantallaActual] = useState(obtenerPantallaInicial);
   const [registroExitoso, setRegistroExitoso] = useState(false);
   const [tokenAuth, setTokenAuth] = useState(() =>
-    tieneSesionValidaGuardada() ? localStorage.getItem('campy_token') : null
+    tieneSesionValidaGuardada() ? obtenerTokenSesion() : null
   );
   const [solicitudVendedor, setSolicitudVendedor] = useState(null);
   const [usuarioActual, setUsuarioActual] = useState(leerUsuarioPersistido);
+  const [servidorDespertando, setServidorDespertando] = useState(false);
 
   const [productosCatalogo, setProductosCatalogo] = useState([]);
   const [cargandoProductos, setCargandoProductos] = useState(true);
@@ -232,20 +230,16 @@ function App() {
   const oauthEnCursoRef = useRef(false);
   const oauthCompletadoTsRef = useRef(0);
 
-  // Persistir usuario y pantalla activa mientras exista sesión válida
+  // Persistir usuario y pantalla activa en almacenamiento seguro mientras exista sesión válida
   useEffect(() => {
     if (tokenAuth && usuarioActual.correo) {
-      try {
-        localStorage.setItem('campy_usuario', JSON.stringify(usuarioActual));
-      } catch (_) {}
+      almacenSeguro.setItem('campy_usuario', JSON.stringify(usuarioActual));
     }
   }, [usuarioActual, tokenAuth]);
 
   useEffect(() => {
     if (tokenAuth && usuarioActual.correo && pantallaActual !== 'login' && pantallaActual !== 'registro') {
-      try {
-        localStorage.setItem('campy_pantalla', pantallaActual);
-      } catch (_) {}
+      almacenSeguro.setItem('campy_pantalla', pantallaActual);
     }
   }, [pantallaActual, tokenAuth, usuarioActual.correo]);
 
@@ -266,8 +260,8 @@ function App() {
     misProductosIdsRef.current = null;
 
     if (token) {
-      localStorage.setItem('campy_token', token);
-      localStorage.setItem('campy_sesion_activa_v3', 'true');
+      almacenSeguro.setItem('campy_token', token);
+      almacenSeguro.setItem('campy_sesion_activa_v3', 'true');
       setTokenAuth(token);
     }
     const nuevoUsuario = {
@@ -283,10 +277,8 @@ function App() {
     };
     if (datosUsuario) {
       setUsuarioActual(nuevoUsuario);
-      try {
-        localStorage.setItem('campy_usuario', JSON.stringify(nuevoUsuario));
-        localStorage.setItem('campy_sesion_activa_v3', 'true');
-      } catch (_) {}
+      almacenSeguro.setItem('campy_usuario', JSON.stringify(nuevoUsuario));
+      almacenSeguro.setItem('campy_sesion_activa_v3', 'true');
     }
     setSolicitudVendedor(null);
     const pantallaDestino =
@@ -298,9 +290,7 @@ function App() {
             ? 'repartidor'
             : 'home';
     setPantallaActual(pantallaDestino);
-    try {
-      localStorage.setItem('campy_pantalla', pantallaDestino);
-    } catch (_) {}
+    almacenSeguro.setItem('campy_pantalla', pantallaDestino);
     setRecargaCatalogo((n) => n + 1);
   }, []);
 
@@ -313,13 +303,11 @@ function App() {
     }
     oauthEnCursoRef.current = true;
 
-    const eraNuevoLoginOAuth = localStorage.getItem('campy_oauth_pendiente') === '1' || !localStorage.getItem('campy_token');
+    const eraNuevoLoginOAuth = almacenSeguro.getItem('campy_oauth_pendiente') === '1' || !obtenerTokenSesion();
     const nombre = (user.user_metadata?.full_name || user.user_metadata?.name || user.email.split('@')[0] || 'Estudiante ITO').slice(0, 120);
     const correo = user.email.trim().toLowerCase();
-    const carrera = 'Ingeniería en Sistemas Computacionales';
-    try {
-      localStorage.removeItem('campy_oauth_pendiente');
-    } catch (_) {}
+    const carrera = '';
+    almacenSeguro.removeItem('campy_oauth_pendiente');
 
     try {
       // 1. Usar el endpoint /api/auth/oauth del backend (genera JWT válido aunque el correo tenga otra contraseña)
@@ -395,7 +383,7 @@ function App() {
         {
           nombre,
           correo,
-          carrera: 'Ing. Sistemas Computacionales'
+          carrera: ''
         },
         user.id
       );
@@ -459,20 +447,20 @@ function App() {
     } catch (_) {}
 
     supabase.auth.getSession().then(({ data: { session } }) => {
-      const sesionActiva = localStorage.getItem('campy_sesion_activa_v3') === 'true';
-      const oauthPendiente = localStorage.getItem('campy_oauth_pendiente') === '1';
+      const sesionActiva = almacenSeguro.getItem('campy_sesion_activa_v3') === 'true';
+      const oauthPendiente = almacenSeguro.getItem('campy_oauth_pendiente') === '1';
       if (session?.user && (sesionActiva || oauthPendiente)) {
         cargarUsuarioOAuth(session.user);
       }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' && session?.user) {
-        const sesionActiva = localStorage.getItem('campy_sesion_activa_v3') === 'true';
-        const oauthPendiente = localStorage.getItem('campy_oauth_pendiente') === '1';
+        const sesionActiva = almacenSeguro.getItem('campy_sesion_activa_v3') === 'true';
+        const oauthPendiente = almacenSeguro.getItem('campy_oauth_pendiente') === '1';
         if (sesionActiva || oauthPendiente) {
           cargarUsuarioOAuth(session.user);
         }
-      } else if (event === 'SIGNED_OUT' && !localStorage.getItem('campy_token')) {
+      } else if (event === 'SIGNED_OUT' && !obtenerTokenSesion()) {
         setPantallaActual('login');
       }
     });
@@ -487,10 +475,14 @@ function App() {
 
   useEffect(() => {
     let vigente = true;
+    let temporizadorDespertar = null;
 
     const obtenerCatalogo = async () => {
       setCargandoProductos(true);
       setErrorProductos('');
+      temporizadorDespertar = setTimeout(() => {
+        if (vigente) setServidorDespertando(true);
+      }, 2000);
       try {
         const respuesta = await fetch(`${API_URL}/api/productos`);
         if (!respuesta.ok) throw new Error('No fue posible consultar el catálogo.');
@@ -551,20 +543,23 @@ function App() {
           setErrorProductos('No se pudieron cargar los productos. Intenta nuevamente.');
         }
       } finally {
-        if (vigente) setCargandoProductos(false);
+        clearTimeout(temporizadorDespertar);
+        if (vigente) {
+          setServidorDespertando(false);
+          setCargandoProductos(false);
+        }
       }
     };
 
     obtenerCatalogo();
-    return () => { vigente = false; };
+    return () => {
+      vigente = false;
+      clearTimeout(temporizadorDespertar);
+    };
   }, [recargaCatalogo, tokenAuth, usuarioActual.esModerador, usuarioActual.esVendedor, usuarioActual.id_usuario, mostrarNotificacion]);
 
   const cerrarSesionUsuario = useCallback(() => {
-    localStorage.removeItem('campy_sesion_activa_v3');
-    localStorage.removeItem('campy_oauth_pendiente');
-    localStorage.removeItem('campy_token');
-    localStorage.removeItem('campy_usuario');
-    localStorage.removeItem('campy_pantalla');
+    almacenSeguro.limpiarSesion();
     oauthEnCursoRef.current = false;
     oauthCompletadoTsRef.current = 0;
     supabase.auth.signOut().catch(() => {});
@@ -586,6 +581,58 @@ function App() {
     setCarritoGlobal({});
     setPantallaActual('login');
   }, []);
+
+  // Validar sesión y roles en tiempo real directamente desde el servidor (sin confiar en roles almacenados en cliente)
+  useEffect(() => {
+    if (!tokenAuth) return;
+    let vigente = true;
+
+    const verificarRolesEnServidor = async () => {
+      try {
+        const tokenActivo = obtenerTokenSesion() || tokenAuth;
+        if (!tokenActivo) return;
+        const resp = await fetch(`${API_URL}/api/auth/sesion`, {
+          headers: { Authorization: `Bearer ${tokenActivo}` },
+          cache: 'no-store'
+        });
+        if (resp.status === 401) {
+          if (vigente) cerrarSesionUsuario();
+          return;
+        }
+        if (!resp.ok) return;
+        const data = await resp.json().catch(() => ({}));
+        const srv = data?.usuario;
+        if (!srv || !vigente) return;
+
+        setUsuarioActual((prev) => {
+          const cambiado =
+            prev.id_usuario !== srv.id_usuario ||
+            prev.esVendedor !== Boolean(srv.esVendedor) ||
+            prev.esRepartidor !== Boolean(srv.esRepartidor) ||
+            prev.esModerador !== Boolean(srv.esModerador);
+          if (!cambiado) return prev;
+          return {
+            ...prev,
+            id_usuario: srv.id_usuario ?? prev.id_usuario,
+            nombre: srv.nombre || prev.nombre,
+            correo: srv.correo || prev.correo,
+            esVendedor: Boolean(srv.esVendedor),
+            esRepartidor: Boolean(srv.esRepartidor),
+            esModerador: Boolean(srv.esModerador)
+          };
+        });
+
+        setPantallaActual((actual) => {
+          if (actual === 'moderador' && !srv.esModerador) return 'home';
+          if (actual === 'vendedor' && !srv.esVendedor) return 'home';
+          if (actual === 'repartidor' && !srv.esRepartidor) return 'home';
+          return actual;
+        });
+      } catch (_) {}
+    };
+
+    verificarRolesEnServidor();
+  }, [tokenAuth, cerrarSesionUsuario]);
 
   useEffect(() => {
     if (!tokenAuth) {
@@ -1164,6 +1211,20 @@ function App() {
   return (
     <>
       <style>{ESTILOS_NOTIFICACIONES}</style>
+      {servidorDespertando && (
+        <div
+          role="status"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[100000] w-[calc(100%-24px)] max-w-[380px] bg-[#0A3895] text-white px-4 py-3 rounded-2xl shadow-xl border border-blue-400/40 flex items-center gap-3"
+        >
+          <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-black leading-tight">Conectando con el servidor...</p>
+            <p className="text-[11px] text-blue-100 leading-snug mt-0.5">
+              El servidor está despertando, esto puede tardar unos segundos la primera vez.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="campy-toast-contenedor" aria-label="Notificaciones de CAMPY">
         {notificaciones.map((notificacion) => (
           <div

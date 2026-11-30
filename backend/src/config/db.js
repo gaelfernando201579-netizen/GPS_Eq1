@@ -12,6 +12,213 @@ export const pool = new Pool({
   }
 });
 
+export async function ensureRecoverySchema() {
+  try {
+    await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS public.codigos_recuperacion (
+        correo TEXT PRIMARY KEY,
+        id_usuario INTEGER,
+        codigo TEXT NOT NULL,
+        verificado BOOLEAN DEFAULT FALSE,
+        expira BIGINT NOT NULL
+      );
+    `);
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION public.verificar_correo_recuperacion(p_correo TEXT)
+      RETURNS JSONB
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, extensions
+      AS $$
+      DECLARE
+        v_usuario RECORD;
+      BEGIN
+        SELECT id_usuario, nombre, correo, estado
+        INTO v_usuario
+        FROM public.usuarios
+        WHERE LOWER(correo) = LOWER(TRIM(p_correo))
+        LIMIT 1;
+
+        IF NOT FOUND THEN
+          RETURN jsonb_build_object(
+            'ok', false,
+            'status', 404,
+            'mensaje', 'Este correo no está registrado. Debes registrarte primero.'
+          );
+        END IF;
+
+        IF LOWER(COALESCE(v_usuario.estado, '')) <> 'activo' THEN
+          RETURN jsonb_build_object(
+            'ok', false,
+            'status', 403,
+            'mensaje', 'La cuenta asociada a este correo no está activa.'
+          );
+        END IF;
+
+        RETURN jsonb_build_object(
+          'ok', true,
+          'id_usuario', v_usuario.id_usuario,
+          'nombre', v_usuario.nombre,
+          'correo', v_usuario.correo
+        );
+      END;
+      $$;
+    `);
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION public.actualizar_password_recuperacion(p_correo TEXT, p_nueva_password TEXT)
+      RETURNS JSONB
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, extensions
+      AS $$
+      DECLARE
+        v_id INTEGER;
+        v_hash TEXT;
+      BEGIN
+        v_hash := crypt(p_nueva_password, gen_salt('bf', 10));
+
+        UPDATE public.usuarios
+        SET contrasena_hash = v_hash
+        WHERE LOWER(correo) = LOWER(TRIM(p_correo))
+        RETURNING id_usuario INTO v_id;
+
+        IF v_id IS NULL THEN
+          RETURN jsonb_build_object(
+            'ok', false,
+            'mensaje', 'No se encontró la cuenta asociada a este correo.'
+          );
+        END IF;
+
+        DELETE FROM public.codigos_recuperacion
+        WHERE LOWER(correo) = LOWER(TRIM(p_correo));
+
+        RETURN jsonb_build_object(
+          'ok', true,
+          'id_usuario', v_id,
+          'mensaje', '¡Contraseña actualizada correctamente! Ya puedes iniciar sesión.'
+        );
+      END;
+      $$;
+    `);
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION public.cambiar_password_usuario_rpc(
+        p_correo TEXT,
+        p_password_actual TEXT,
+        p_nueva_password TEXT
+      )
+      RETURNS JSONB
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, extensions
+      AS $$
+      DECLARE
+        v_usuario RECORD;
+        v_nuevo_hash TEXT;
+      BEGIN
+        SELECT id_usuario, contrasena_hash, estado
+        INTO v_usuario
+        FROM public.usuarios
+        WHERE LOWER(correo) = LOWER(TRIM(p_correo))
+        LIMIT 1;
+
+        IF NOT FOUND OR LOWER(COALESCE(v_usuario.estado, '')) <> 'activo' THEN
+          RETURN jsonb_build_object('ok', false, 'mensaje', 'No se encontró una cuenta activa.');
+        END IF;
+
+        IF v_usuario.contrasena_hash IS NULL OR crypt(p_password_actual, v_usuario.contrasena_hash) <> v_usuario.contrasena_hash THEN
+          RETURN jsonb_build_object('ok', false, 'mensaje', 'La contraseña actual es incorrecta.');
+        END IF;
+
+        IF crypt(p_nueva_password, v_usuario.contrasena_hash) = v_usuario.contrasena_hash THEN
+          RETURN jsonb_build_object('ok', false, 'mensaje', 'La nueva contraseña debe ser diferente de la actual.');
+        END IF;
+
+        v_nuevo_hash := crypt(p_nueva_password, gen_salt('bf', 10));
+
+        UPDATE public.usuarios
+        SET contrasena_hash = v_nuevo_hash
+        WHERE id_usuario = v_usuario.id_usuario;
+
+        RETURN jsonb_build_object('ok', true, 'mensaje', '¡Tu contraseña se actualizó correctamente!');
+      END;
+      $$;
+    `);
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION public.registrar_usuario_rpc(
+        p_nombre TEXT,
+        p_correo TEXT,
+        p_telefono TEXT,
+        p_password TEXT
+      )
+      RETURNS JSONB
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, extensions
+      AS $$
+      DECLARE
+        v_existente INTEGER;
+        v_hash TEXT;
+        v_usuario RECORD;
+      BEGIN
+        SELECT 1 INTO v_existente
+        FROM public.usuarios
+        WHERE LOWER(correo) = LOWER(TRIM(p_correo))
+        LIMIT 1;
+
+        IF v_existente IS NOT NULL THEN
+          RETURN jsonb_build_object(
+            'ok', false,
+            'campo', 'correo',
+            'mensaje', 'Este correo ya está registrado. Inicia sesión.'
+          );
+        END IF;
+
+        v_hash := crypt(p_password, gen_salt('bf', 10));
+
+        INSERT INTO public.usuarios (
+          nombre, correo, contrasena_hash, telefono, tipo_comunidad, estado, fecha_registro
+        )
+        VALUES (
+          TRIM(p_nombre),
+          LOWER(TRIM(p_correo)),
+          v_hash,
+          TRIM(p_telefono),
+          'Estudiante',
+          'Activo',
+          CURRENT_TIMESTAMP
+        )
+        RETURNING id_usuario, nombre, correo INTO v_usuario;
+
+        RETURN jsonb_build_object(
+          'ok', true,
+          'mensaje', 'Usuario registrado con éxito.',
+          'usuario', jsonb_build_object(
+            'id_usuario', v_usuario.id_usuario,
+            'nombre', v_usuario.nombre,
+            'correo', v_usuario.correo,
+            'esVendedor', false,
+            'esRepartidor', false,
+            'esModerador', false
+          )
+        );
+      END;
+      $$;
+    `);
+    await pool.query(`
+      GRANT EXECUTE ON FUNCTION public.verificar_correo_recuperacion(TEXT) TO anon, authenticated, service_role;
+      GRANT EXECUTE ON FUNCTION public.actualizar_password_recuperacion(TEXT, TEXT) TO anon, authenticated, service_role;
+      GRANT EXECUTE ON FUNCTION public.cambiar_password_usuario_rpc(TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+      GRANT EXECUTE ON FUNCTION public.registrar_usuario_rpc(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+      NOTIFY pgrst, 'reload schema';
+    `);
+  } catch (err) {
+    console.error('Aviso al inicializar esquema de recuperación:', err.message);
+  }
+}
+
+ensureRecoverySchema();
+
 export async function initDB() {
   try {
     // Creación de Tablas

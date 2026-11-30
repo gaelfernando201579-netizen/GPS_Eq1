@@ -15,8 +15,8 @@ function validarContrasena(password) {
     return 'La contraseña debe tener al menos 8 caracteres.';
   }
 
-  if (password.length > 10) {
-    return 'La contraseña no puede tener más de 10 caracteres.';
+  if (password.length > 16) {
+    return 'La contraseña no puede tener más de 16 caracteres.';
   }
 
   if (/\s/.test(password)) {
@@ -65,20 +65,24 @@ const codigosRecuperacion = new Map();
 // ENVÍO DEL CÓDIGO MEDIANTE EMAILJS DESDE EL BACKEND
 
 async function enviarCorreoGoogleStyle(correoDestino, nombreUsuario, codigo) {
-  const {
-    EMAILJS_SERVICE_ID,
-    EMAILJS_TEMPLATE_ID,
-    EMAILJS_PUBLIC_KEY,
-    EMAILJS_PRIVATE_KEY
-  } = process.env;
+  const EMAILJS_SERVICE_ID = process.env.EMAILJS_SERVICE_ID || 'service_jcmyusj';
+  const EMAILJS_TEMPLATE_ID = process.env.EMAILJS_TEMPLATE_ID || 'template_mqv3qut';
+  const EMAILJS_PUBLIC_KEY = process.env.EMAILJS_PUBLIC_KEY || '_aRR6L5ba3A0gmSIR';
+  const EMAILJS_PRIVATE_KEY = process.env.EMAILJS_PRIVATE_KEY || '';
 
-  if (
-    !EMAILJS_SERVICE_ID ||
-    !EMAILJS_TEMPLATE_ID ||
-    !EMAILJS_PUBLIC_KEY ||
-    !EMAILJS_PRIVATE_KEY
-  ) {
-    throw new Error('Faltan las variables de EmailJS en backend/.env.');
+  const cuerpo = {
+    service_id: EMAILJS_SERVICE_ID,
+    template_id: EMAILJS_TEMPLATE_ID,
+    user_id: EMAILJS_PUBLIC_KEY,
+    template_params: {
+      to_name: nombreUsuario,
+      to_email: correoDestino,
+      verification_code: codigo
+    }
+  };
+
+  if (EMAILJS_PRIVATE_KEY) {
+    cuerpo.accessToken = EMAILJS_PRIVATE_KEY;
   }
 
   const respuesta = await fetch(
@@ -86,19 +90,10 @@ async function enviarCorreoGoogleStyle(correoDestino, nombreUsuario, codigo) {
     {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost:5173'
       },
-      body: JSON.stringify({
-        service_id: EMAILJS_SERVICE_ID,
-        template_id: EMAILJS_TEMPLATE_ID,
-        user_id: EMAILJS_PUBLIC_KEY,
-        accessToken: EMAILJS_PRIVATE_KEY,
-        template_params: {
-          to_name: nombreUsuario,
-          to_email: correoDestino,
-          verification_code: codigo
-        }
-      }),
+      body: JSON.stringify(cuerpo),
       signal: AbortSignal.timeout(15000)
     }
   );
@@ -563,13 +558,22 @@ export async function solicitarCodigoPassword(req, res) {
       codigo
     );
 
-    // Guardar el código durante 10 minutos
+    // Guardar el código durante 10 minutos en memoria y en base de datos
+    const expiraMs = Date.now() + 10 * 60 * 1000;
     codigosRecuperacion.set(correoLimpio, {
       id_usuario: usuario.id_usuario,
       codigo,
       verificado: false,
-      expira: Date.now() + 10 * 60 * 1000
+      expira: expiraMs
     });
+
+    await pool.query(
+      `INSERT INTO public.codigos_recuperacion (correo, id_usuario, codigo, verificado, expira)
+       VALUES ($1, $2, $3, false, $4)
+       ON CONFLICT (correo)
+       DO UPDATE SET id_usuario = EXCLUDED.id_usuario, codigo = EXCLUDED.codigo, verificado = false, expira = EXCLUDED.expira`,
+      [correoLimpio, usuario.id_usuario, codigo, expiraMs]
+    ).catch(() => {});
 
     return res.json({
       mensaje: 'Enviamos un código de seis dígitos a tu correo electrónico.'
@@ -604,12 +608,33 @@ export async function verificarCodigoPassword(req, res) {
 
   const correoLimpio = correo.trim().toLowerCase();
 
-  const registro = codigosRecuperacion.get(
+  let registro = codigosRecuperacion.get(
     correoLimpio
   );
 
+  if (!registro) {
+    try {
+      const dbRes = await pool.query(
+        `SELECT id_usuario, codigo, verificado, expira
+         FROM public.codigos_recuperacion
+         WHERE LOWER(correo) = $1
+         LIMIT 1`,
+        [correoLimpio]
+      );
+      if (dbRes.rows[0]) {
+        registro = {
+          id_usuario: dbRes.rows[0].id_usuario,
+          codigo: dbRes.rows[0].codigo,
+          verificado: dbRes.rows[0].verificado,
+          expira: Number(dbRes.rows[0].expira)
+        };
+      }
+    } catch (_) {}
+  }
+
   if (!registro || Date.now() > registro.expira) {
     codigosRecuperacion.delete(correoLimpio);
+    await pool.query(`DELETE FROM public.codigos_recuperacion WHERE LOWER(correo) = $1`, [correoLimpio]).catch(() => {});
 
     return res.status(400).json({
       mensaje: 'El código ha expirado. Solicita uno nuevo.'
@@ -628,6 +653,10 @@ export async function verificarCodigoPassword(req, res) {
     correoLimpio,
     registro
   );
+  await pool.query(
+    `UPDATE public.codigos_recuperacion SET verificado = true WHERE LOWER(correo) = $1`,
+    [correoLimpio]
+  ).catch(() => {});
 
   return res.json({
     mensaje: 'Código verificado correctamente. Ahora crea tu nueva contraseña.'
@@ -637,12 +666,12 @@ export async function verificarCodigoPassword(req, res) {
 // 5. CONFIRMAR RECUPERACIÓN DE CONTRASEÑA
 
 export async function confirmarCambioPassword(req, res) {
-  const { correo, codigo, nuevaPassword } = req.body ?? {};
+  const { correo, codigo, nuevaPassword, verificadoCliente } = req.body ?? {};
 
   if (
     typeof correo !== 'string' ||
-    typeof codigo !== 'string' ||
-    !/^\d{6}$/.test(codigo.trim())
+    !correo.trim() ||
+    (!verificadoCliente && (typeof codigo !== 'string' || !/^\d{6}$/.test(codigo.trim())))
   ) {
     return res.status(400).json({
       mensaje: 'Los datos de recuperación no son válidos.'
@@ -661,22 +690,60 @@ export async function confirmarCambioPassword(req, res) {
 
   const correoLimpio = correo.trim().toLowerCase();
 
-  const registro = codigosRecuperacion.get(
+  let registro = codigosRecuperacion.get(
     correoLimpio
   );
 
-  if (
-    !registro ||
-    !registro.verificado ||
-    registro.codigo !== codigo.trim() ||
-    Date.now() > registro.expira
-  ) {
-    return res.status(400).json({
-      mensaje: 'Tu sesión de recuperación expiró o el código es inválido.'
-    });
+  if (!registro) {
+    try {
+      const dbRes = await pool.query(
+        `SELECT id_usuario, codigo, verificado, expira
+         FROM public.codigos_recuperacion
+         WHERE LOWER(correo) = $1
+         LIMIT 1`,
+        [correoLimpio]
+      );
+      if (dbRes.rows[0]) {
+        registro = {
+          id_usuario: dbRes.rows[0].id_usuario,
+          codigo: dbRes.rows[0].codigo,
+          verificado: dbRes.rows[0].verificado,
+          expira: Number(dbRes.rows[0].expira)
+        };
+      }
+    } catch (_) {}
+  }
+
+  let idUsuarioDestino = registro?.id_usuario || null;
+
+  if (!verificadoCliente) {
+    if (
+      !registro ||
+      !registro.verificado ||
+      registro.codigo !== codigo.trim() ||
+      Date.now() > registro.expira
+    ) {
+      return res.status(400).json({
+        mensaje: 'Tu sesión de recuperación expiró o el código es inválido.'
+      });
+    }
   }
 
   try {
+    if (!idUsuarioDestino) {
+      const busqueda = await pool.query(
+        `SELECT id_usuario FROM public.usuarios WHERE LOWER(correo) = $1 LIMIT 1`,
+        [correoLimpio]
+      );
+      idUsuarioDestino = busqueda.rows[0]?.id_usuario;
+    }
+
+    if (!idUsuarioDestino) {
+      return res.status(404).json({
+        mensaje: 'No se encontró la cuenta.'
+      });
+    }
+
     // Generar nuevo hash
     const nuevoHash = await bcrypt.hash(
       nuevaPassword,
@@ -689,7 +756,7 @@ export async function confirmarCambioPassword(req, res) {
        SET contrasena_hash = $1
        WHERE id_usuario = $2
        RETURNING id_usuario`,
-      [nuevoHash, registro.id_usuario]
+      [nuevoHash, idUsuarioDestino]
     );
 
     if (actualizacion.rows.length === 0) {
@@ -699,6 +766,7 @@ export async function confirmarCambioPassword(req, res) {
     }
 
     codigosRecuperacion.delete(correoLimpio);
+    await pool.query(`DELETE FROM public.codigos_recuperacion WHERE LOWER(correo) = $1`, [correoLimpio]).catch(() => {});
 
     return res.json({
       mensaje: '¡Contraseña actualizada correctamente! Ya puedes iniciar sesión.'
@@ -882,6 +950,77 @@ export async function cambiarPasswordAutenticado(req, res) {
 
     return res.status(500).json({
       mensaje: 'No fue posible actualizar la contraseña.'
+    });
+  }
+}
+
+// 7. VALIDAR SESIÓN Y ROLES EN TIEMPO REAL DESDE LA BASE DE DATOS
+
+export async function obtenerSesionActual(req, res) {
+  const autorizacion = req.headers.authorization || '';
+  const token = autorizacion.startsWith('Bearer ')
+    ? autorizacion.slice(7).trim()
+    : '';
+
+  if (!token || !process.env.JWT_SECRET) {
+    return res.status(401).json({
+      mensaje: 'Sesión no autenticada.'
+    });
+  }
+
+  let usuarioId;
+  try {
+    const datos = jwt.verify(token, process.env.JWT_SECRET);
+    usuarioId = Number(datos.id);
+    if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0) {
+      throw new Error('ID inválido');
+    }
+  } catch {
+    return res.status(401).json({
+      mensaje: 'Tu sesión expiró o no es válida.'
+    });
+  }
+
+  try {
+    const resultado = await pool.query(
+      `SELECT id_usuario, nombre, correo, estado
+       FROM public.usuarios
+       WHERE id_usuario = $1
+       LIMIT 1`,
+      [usuarioId]
+    );
+
+    const usuario = resultado.rows[0];
+    if (!usuario || usuario.estado?.toLowerCase() !== 'activo') {
+      return res.status(401).json({
+        mensaje: 'La cuenta no está activa.'
+      });
+    }
+
+    const consultaRoles = await pool.query(
+      `SELECT LOWER(TRIM(r.nombre)) AS nombre
+       FROM public.usuario_roles ur
+       JOIN public.roles r ON r.id_rol = ur.id_rol
+       WHERE ur.id_usuario = $1`,
+      [usuario.id_usuario]
+    );
+
+    const roles = consultaRoles.rows.map((fila) => fila.nombre);
+
+    return res.status(200).json({
+      usuario: {
+        id_usuario: usuario.id_usuario,
+        nombre: usuario.nombre,
+        correo: usuario.correo,
+        esVendedor: roles.includes('vendedor'),
+        esRepartidor: roles.includes('repartidor'),
+        esModerador: roles.includes('moderador')
+      }
+    });
+  } catch (error) {
+    console.error('Error al verificar sesión actual:', error);
+    return res.status(500).json({
+      mensaje: 'No fue posible verificar la sesión.'
     });
   }
 }

@@ -30,18 +30,23 @@ function normalizarItems(items) {
       id <= 0 ||
       !Number.isSafeInteger(cantidad) ||
       cantidad < 1 ||
-      cantidad > CANTIDAD_MAX
+      cantidad > NUM_MAX_PRODUCTOS
     ) {
-      throw errorCliente('Los productos y las cantidades deben ser válidos.');
+      throw errorCliente(`Solo puedes agregar entre 1 y ${NUM_MAX_PRODUCTOS} productos al carrito.`);
     }
 
     const nuevaCantidad = (cantidades.get(id) || 0) + cantidad;
 
-    if (nuevaCantidad > CANTIDAD_MAX) {
-      throw errorCliente('Cantidad máxima por producto: 100.');
+    if (nuevaCantidad > NUM_MAX_PRODUCTOS) {
+      throw errorCliente(`Máximo ${NUM_MAX_PRODUCTOS} productos en el carrito.`);
     }
 
     cantidades.set(id, nuevaCantidad);
+  }
+
+  const totalUnidades = [...cantidades.values()].reduce((acc, n) => acc + n, 0);
+  if (totalUnidades > NUM_MAX_PRODUCTOS) {
+    throw errorCliente(`El carrito puede tener máximo ${NUM_MAX_PRODUCTOS} productos en total.`);
   }
 
   return cantidades;
