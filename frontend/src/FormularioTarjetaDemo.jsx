@@ -49,8 +49,8 @@ export default function FormularioTarjetaDemo({
       </h4>
 
       <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg p-2">
-        Solo se aceptan tarjetas de prueba.
-        No introduzcas información bancaria real.
+        Aviso de seguridad: no introduzcas información de una cuenta bancaria real.
+        Solo se guardan los últimos 4 dígitos para fines de prueba.
       </p>
 
       <label className="block text-xs font-semibold">
@@ -75,35 +75,34 @@ export default function FormularioTarjetaDemo({
           required
           inputMode="numeric"
           value={numero}
-          onChange={e =>
-            setNumero(
-              e.target.value
-                .replace(/[^\d ]/g, '')
-                .slice(0, 19)
-            )
-          }
-          placeholder="4242 4242 4242 4242"
+          onChange={e => {
+            const digitos = e.target.value.replace(/\D/g, '').slice(0, 16);
+            const formateado = digitos.replace(/(\d{4})(?=\d)/g, '$1 ');
+            setNumero(formateado);
+          }}
+          placeholder="0000 0000 0000 0000"
           autoComplete="off"
         />
       </label>
 
       <div className="grid grid-cols-2 gap-2">
         <label className="block text-xs font-semibold">
-          Vencimiento
+          Vencimiento (MM/AA)
 
           <input
             className="mt-1 w-full rounded-lg border p-2"
             required
             inputMode="numeric"
-            placeholder="12/30"
+            placeholder="MM/AA"
             value={vencimiento}
-            onChange={e =>
-              setVencimiento(
-                e.target.value
-                  .replace(/[^\d/]/g, '')
-                  .slice(0, 5)
-              )
-            }
+            onChange={e => {
+              const digitos = e.target.value.replace(/\D/g, '').slice(0, 4);
+              const formateado =
+                digitos.length > 2
+                  ? `${digitos.slice(0, 2)}/${digitos.slice(2)}`
+                  : digitos;
+              setVencimiento(formateado);
+            }}
             autoComplete="off"
           />
         </label>
@@ -122,7 +121,7 @@ export default function FormularioTarjetaDemo({
               setCvv(
                 e.target.value
                   .replace(/\D/g, '')
-                  .slice(0, 3)
+                  .slice(0, 4)
               )
             }
             autoComplete="off"

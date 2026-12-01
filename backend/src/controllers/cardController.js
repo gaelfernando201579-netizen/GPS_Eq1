@@ -42,16 +42,24 @@ export async function crearTarjeta(req, res) {
       clave => !['titular', 'marca', 'ultimos4', 'vencimiento'].includes(clave)
     ) ||
     typeof titular !== 'string' ||
-    !titular.trim() ||
-    titular.length > 80 ||
-    marca !== 'Visa (prueba)' ||
-    ultimos4 !== '4242' ||
-    vencimiento !== '12/30'
+    titular.trim().length < 3 ||
+    titular.trim().length > 80 ||
+    typeof marca !== 'string' ||
+    marca.trim().length < 2 ||
+    marca.trim().length > 30 ||
+    typeof ultimos4 !== 'string' ||
+    !/^\d{4}$/.test(ultimos4.trim()) ||
+    typeof vencimiento !== 'string' ||
+    !/^(0[1-9]|1[0-2])\/\d{2}$/.test(vencimiento.trim())
   ) {
     return res.status(400).json({
-      mensaje: 'Usa únicamente los datos autorizados de la tarjeta de prueba.'
+      mensaje: 'Revisa los datos de la tarjeta (titular, número de 16 dígitos y vencimiento MM/AA).'
     });
   }
+
+  const marcaLimpia = marca.trim();
+  const ultimos4Limpios = ultimos4.trim();
+  const vencimientoLimpio = vencimiento.trim();
 
   let cliente;
 
@@ -79,9 +87,9 @@ export async function crearTarjeta(req, res) {
       [
         usuarioId(req),
         titular.trim(),
-        marca,
-        ultimos4,
-        vencimiento,
+        marcaLimpia,
+        ultimos4Limpios,
+        vencimientoLimpio,
         total.rows[0].cantidad === 0
       ]
     );

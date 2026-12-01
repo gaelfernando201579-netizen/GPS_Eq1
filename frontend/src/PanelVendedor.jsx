@@ -163,6 +163,7 @@ const PanelVendedor = ({
   const [productoEditandoId, setProductoEditandoId] = useState(null);
   const [prodNombre, setProdNombre] = useState('');
   const [prodPrecio, setProdPrecio] = useState('');
+  const [prodCantidad, setProdCantidad] = useState(10);
   const [prodCategoria, setProdCategoria] = useState('');
   const [categoriasDisponibles, setCategoriasDisponibles] = useState([]);
   const [prodDefinicion, setProdDefinicion] = useState('');
@@ -281,6 +282,7 @@ const PanelVendedor = ({
     claveProductoRef.current=globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setProdNombre('');
     setProdPrecio('');
+    setProdCantidad(10);
     setProdCategoria(categoriasDisponibles[0] || '');
     setProdDefinicion('');
     setProdComentario('');
@@ -294,6 +296,11 @@ const PanelVendedor = ({
     claveProductoRef.current='';
     setProdNombre(prod.nombre);
     setProdPrecio(prod.precio);
+    setProdCantidad(
+      prod.cantidad_disponible !== undefined && prod.cantidad_disponible !== null
+        ? Math.max(0, parseInt(prod.cantidad_disponible, 10) || 0)
+        : 0
+    );
     setProdCategoria(prod.categoria || 'Comida');
     setProdDefinicion(prod.descripcion || prod.definicion || '');
     setProdComentario(prod.comentario || '');
@@ -467,10 +474,12 @@ const PanelVendedor = ({
         urlImagenFinal = '';
       }
 
+      const cantidadNormalizada = Math.max(0, Math.min(9999, parseInt(prodCantidad, 10) || 0));
       const datosVend = usuario?.datosVendedor || {};
       const payloadProducto = {
         nombre: prodNombre.trim(),
         precio: parseFloat(prodPrecio),
+        cantidad_disponible: cantidadNormalizada,
         categoria: prodCategoria,
         definicion: prodDefinicion.trim(),
         comentario: prodComentario.trim(),
@@ -763,6 +772,19 @@ const PanelVendedor = ({
                             </span>
                           </div>
                           <h4 className="font-black text-sm text-gray-900 truncate mt-1">{prod.nombre}</h4>
+                          <div className="mt-1">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                Number(prod.cantidad_disponible ?? 0) > 0
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}
+                            >
+                              {Number(prod.cantidad_disponible ?? 0) > 0
+                                ? `📦 ${Number(prod.cantidad_disponible)} unidades disponibles`
+                                : '⚠️ Sin unidades disponibles (0)'}
+                            </span>
+                          </div>
                           {prod.definicion && (
                             <p className="text-[11px] text-gray-500 line-clamp-1 mt-0.5">{prod.definicion}</p>
                           )}
@@ -777,7 +799,7 @@ const PanelVendedor = ({
                           onClick={() => abrirModalEditarProducto(prod)}
                           className="flex-1 bg-blue-50 hover:bg-blue-100 text-[#0A3895] font-bold text-xs py-2 rounded-xl transition-colors flex items-center justify-center gap-1"
                         >
-                          <span>✏️</span> Editar nombre / foto / precio
+                          <span>✏️</span> Editar producto y stock
                         </button>
                         <button
                           onClick={() => confirmarEliminacionProducto(prod)}
@@ -1644,6 +1666,68 @@ const PanelVendedor = ({
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-800 outline-none focus:border-[#FF8C00]"
                     required
                   />
+                </div>
+              </div>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div>
+                    <label htmlFor="prod-cantidad-disponible" className="text-[11px] font-bold text-gray-700 block">
+                      Unidades disponibles (Stock)
+                    </label>
+                    <p className="text-[10px] text-gray-500">
+                      Aumenta o disminuye la cantidad disponible para venta.
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                      Number(prodCantidad) > 0
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-red-100 text-red-700'
+                    }`}
+                  >
+                    {Number(prodCantidad) > 0 ? 'Disponible' : 'Agotado'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Disminuir unidades"
+                    onClick={() => setProdCantidad((actual) => Math.max(0, (parseInt(actual, 10) || 0) - 1))}
+                    disabled={(parseInt(prodCantidad, 10) || 0) <= 0}
+                    className="w-11 h-10 rounded-xl bg-white border border-gray-300 text-gray-800 font-black text-lg flex items-center justify-center hover:bg-gray-100 active:scale-95 disabled:opacity-40"
+                  >
+                    −
+                  </button>
+                  <input
+                    id="prod-cantidad-disponible"
+                    type="number"
+                    min="0"
+                    max="9999"
+                    step="1"
+                    value={prodCantidad}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '') {
+                        setProdCantidad('');
+                      } else {
+                        const num = Math.max(0, Math.min(9999, parseInt(val, 10) || 0));
+                        setProdCantidad(num);
+                      }
+                    }}
+                    onBlur={() => setProdCantidad((actual) => Math.max(0, Math.min(9999, parseInt(actual, 10) || 0)))}
+                    className="flex-1 bg-white border border-gray-200 rounded-xl px-3 py-2 text-center text-sm font-black text-gray-800 outline-none focus:border-[#FF8C00]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label="Aumentar unidades"
+                    onClick={() => setProdCantidad((actual) => Math.min(9999, (parseInt(actual, 10) || 0) + 1))}
+                    disabled={(parseInt(prodCantidad, 10) || 0) >= 9999}
+                    className="w-11 h-10 rounded-xl bg-[#0A3895] text-white font-black text-lg flex items-center justify-center hover:bg-[#082b75] active:scale-95 disabled:opacity-40"
+                  >
+                    +
+                  </button>
                 </div>
               </div>
 

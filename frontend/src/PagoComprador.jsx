@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import FormularioTarjetaDemo from './FormularioTarjetaDemo.jsx';
 import { obtenerTarjetas } from './tarjetasDemo.js';
 import { API_URL, obtenerTokenSesion } from './config/api';
@@ -45,10 +45,6 @@ export default function PagoComprador({
   const [agregando, setAgregando] = useState(false);
   const [mensaje, setMensaje] = useState('');
   const [guardandoMetodo, setGuardandoMetodo] = useState(false);
-  const [comprobante, setComprobante] = useState(null);
-  const [vistaPrevia, setVistaPrevia] = useState('');
-
-  const archivoInput = useRef(null);
 
   useEffect(() => {
     let vigente = true;
@@ -78,7 +74,6 @@ export default function PagoComprador({
   useEffect(() => {
     let vigente = true;
     setMetodo('');
-    setComprobante(null);
     setAgregando(false);
     setMensaje('');
 
@@ -95,18 +90,6 @@ export default function PagoComprador({
     if (pedidoId) cargarSeleccion();
     return () => { vigente = false; };
   }, [pedidoId]);
-
-  useEffect(() => {
-    if (!comprobante) {
-      setVistaPrevia('');
-      return;
-    }
-
-    const url = URL.createObjectURL(comprobante);
-    setVistaPrevia(url);
-
-    return () => URL.revokeObjectURL(url);
-  }, [comprobante]);
 
   const guardarMetodoPago = async () => {
     if (metodo === 'tarjeta' && !tarjetaSeleccionada) {
@@ -127,28 +110,6 @@ export default function PagoComprador({
     } finally {
       setGuardandoMetodo(false);
     }
-  };
-
-  const seleccionarArchivo = e => {
-    const file = e.target.files?.[0];
-    setMensaje('');
-
-    if (!file) return;
-
-    if (
-      !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
-      file.size > 5 * 1024 * 1024
-    ) {
-      setMensaje(
-        'Selecciona un comprobante JPG, PNG o WEBP de máximo 5 MB.'
-      );
-
-      setComprobante(null);
-      e.target.value = '';
-      return;
-    }
-
-    setComprobante(file);
   };
 
   return (
@@ -246,8 +207,7 @@ export default function PagoComprador({
     </p>
 
     <p className="text-xs text-gray-500 mt-2">
-      No necesitas registrar una tarjeta ni subir
-      un comprobante de transferencia.
+      No necesitas registrar una tarjeta ni realizar transferencia.
     </p>
 
     <p className="text-xs font-bold text-green-700 mt-3">
@@ -293,51 +253,6 @@ export default function PagoComprador({
               <p className="text-amber-800">
                 Cuenta ficticia: no realices transferencias.
               </p>
-
-              <input
-                ref={archivoInput}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={seleccionarArchivo}
-                className="hidden"
-                aria-label="Seleccionar comprobante"
-              />
-
-              <button
-                type="button"
-                onClick={() => archivoInput.current?.click()}
-                className="w-full rounded-xl bg-[#0A3895] text-white font-bold py-3"
-              >
-                Subir comprobante de pago
-              </button>
-
-              {comprobante && (
-                <div className="space-y-2">
-                  <p className="break-all">
-                    {comprobante.name}
-                  </p>
-
-                  {vistaPrevia && (
-                    <img
-                      src={vistaPrevia}
-                      alt="Vista previa del comprobante"
-                      className="max-h-44 w-full object-contain"
-                    />
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMensaje(
-                        'Comprobante preparado para revisión. El envío al servidor todavía no está habilitado.'
-                      )
-                    }
-                    className="w-full rounded-xl bg-[#FF8C00] text-white font-bold py-3"
-                  >
-                    Continuar con comprobante
-                  </button>
-                </div>
-              )}
 
             </div>
           )}

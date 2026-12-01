@@ -1,8 +1,8 @@
 
 import { pool } from '../config/db.js';
 
-const NUM_MAX_PRODUCTOS = 50;
-const CANTIDAD_MAX = 100;
+const NUM_MAX_PRODUCTOS = 10;
+const CANTIDAD_MAX = 10;
 
 function errorCliente(mensaje, status = 400) {
   const error = new Error(mensaje);
@@ -16,7 +16,7 @@ function normalizarItems(items) {
     items.length === 0 ||
     items.length > NUM_MAX_PRODUCTOS
   ) {
-    throw errorCliente('Agrega entre 1 y 50 productos al carrito.');
+    throw errorCliente(`Agrega entre 1 y ${NUM_MAX_PRODUCTOS} productos al carrito.`);
   }
 
   const cantidades = new Map();

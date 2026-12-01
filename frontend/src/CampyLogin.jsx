@@ -123,6 +123,17 @@ const CampyLogin = ({ alIngresar }) => {
     return () => clearTimeout(timer);
   }, [cargando, cargandoRecuperar]);
 
+  useEffect(() => {
+    const manejarPageShow = (event) => {
+      if (event.persisted) {
+        setCargando(false);
+        almacenSeguro.removeItem('campy_oauth_pendiente');
+      }
+    };
+    window.addEventListener('pageshow', manejarPageShow);
+    return () => window.removeEventListener('pageshow', manejarPageShow);
+  }, []);
+
   const limpiarCampo = (campo) => {
     setErroresCampos((prev) => ({ ...prev, [campo]: '' }));
     setError('');

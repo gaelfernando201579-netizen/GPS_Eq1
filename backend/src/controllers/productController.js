@@ -126,6 +126,12 @@ export async function crearProducto(req, res) {
 
   const precio = Number(req.body?.precio);
 
+  const cantidadRaw = req.body?.cantidad_disponible;
+  const cantidadDisponible =
+    cantidadRaw === undefined || cantidadRaw === null || cantidadRaw === ''
+      ? 10
+      : Number(cantidadRaw);
+
   const clave = String(
     req.body?.claveCreacion || ''
   ).trim();
@@ -143,11 +149,14 @@ export async function crearProducto(req, res) {
     !Number.isFinite(precio) ||
     precio <= 0 ||
     precio > 100000 ||
+    !Number.isInteger(cantidadDisponible) ||
+    cantidadDisponible < 0 ||
+    cantidadDisponible > 9999 ||
     imagen.length > 1000 ||
     !categoria
   ) {
     return res.status(400).json({
-      mensaje: 'Completa nombre, categoría y precio válidos.'
+      mensaje: 'Completa nombre, categoría, precio y unidades disponibles válidos.'
     });
   }
 
@@ -196,18 +205,19 @@ export async function crearProducto(req, res) {
           clave_creacion
         )
        VALUES (
-         $1, $2, $3, $4, $5, 10, $6, 'Aprobado', $7
+         $1, $2, $3, $4, $5, $6, $7, 'Aprobado', $8
        )
        ON CONFLICT (clave_creacion)
        WHERE clave_creacion IS NOT NULL
        DO NOTHING
-       RETURNING id_producto`,
+       RETURNING id_producto, cantidad_disponible`,
       [
         usuario,
         cat.rows[0].id_categoria,
         nombre,
         descripcion,
         precio,
+        cantidadDisponible,
         imagen || null,
         clave
       ]
@@ -269,6 +279,11 @@ export async function editarProducto(req, res) {
 
   const precio = Number(req.body?.precio);
 
+  const cantidadRaw = req.body?.cantidad_disponible;
+  const tieneCantidad =
+    cantidadRaw !== undefined && cantidadRaw !== null && cantidadRaw !== '';
+  const cantidadDisponible = tieneCantidad ? Number(cantidadRaw) : null;
+
   if (
     !Number.isSafeInteger(id) ||
     id < 1 ||
@@ -276,11 +291,15 @@ export async function editarProducto(req, res) {
     !categoria ||
     !Number.isFinite(precio) ||
     precio <= 0 ||
+    (tieneCantidad &&
+      (!Number.isInteger(cantidadDisponible) ||
+        cantidadDisponible < 0 ||
+        cantidadDisponible > 9999)) ||
     descripcion.length > 1000 ||
     imagen.length > 1000
   ) {
     return res.status(400).json({
-      mensaje: 'Datos de producto inválidos.'
+      mensaje: 'Datos de producto o unidades disponibles inválidos.'
     });
   }
 
@@ -292,13 +311,14 @@ export async function editarProducto(req, res) {
          descripcion = $4,
          precio = $5,
          imagen_url = $6,
-         id_categoria = c.id_categoria
+         id_categoria = c.id_categoria,
+         cantidad_disponible = COALESCE($8, p.cantidad_disponible)
        FROM public.categorias c
        WHERE p.id_producto = $1
          AND p.id_vendedor = $2
          AND p.inhabilitado_permanente = FALSE
          AND LOWER(TRIM(c.nombre)) = LOWER($7)
-       RETURNING p.id_producto`,
+       RETURNING p.id_producto, p.cantidad_disponible`,
       [
         id,
         usuario,
@@ -306,7 +326,8 @@ export async function editarProducto(req, res) {
         descripcion,
         precio,
         imagen || null,
-        categoria
+        categoria,
+        cantidadDisponible
       ]
     );
 
@@ -317,7 +338,8 @@ export async function editarProducto(req, res) {
     }
 
     return res.json({
-      id_producto: id
+      id_producto: id,
+      cantidad_disponible: resultado.rows[0].cantidad_disponible
     });
 
   } catch (error) {

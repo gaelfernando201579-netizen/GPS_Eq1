@@ -15,7 +15,7 @@ import imgCarrito from './assets/carrito.png';
 import { EDIFICIOS_ITO } from './ubicacionesITO.js';
 import { obtenerTarjetas } from './tarjetasDemo.js';
 
-const LIMITE_MAX_CARRITO = 50;
+const LIMITE_MAX_CARRITO = 10;
 
 const HomeComprador = ({
   productos = [],
@@ -163,26 +163,70 @@ const HomeComprador = ({
     return coincideCategoria && coincideBusqueda;
   });
 
+  const obtenerStockDisponible = (producto) => {
+    if (!producto || producto.cantidad_disponible === undefined || producto.cantidad_disponible === null) {
+      return null;
+    }
+    const stock = Number(producto.cantidad_disponible);
+    return Number.isFinite(stock) ? Math.max(0, Math.floor(stock)) : null;
+  };
+
+  const eliminarProductoCarrito = (e, id) => {
+    e.stopPropagation();
+    setAvisoLimiteCarrito('');
+    setCarrito((prev) => {
+      const nuevas = { ...prev };
+      delete nuevas[id];
+      return nuevas;
+    });
+  };
+
   const manejarCantidad = (e, id, cambio) => {
     e.stopPropagation();
 
+    const producto = productos.find((p) => String(p.id) === String(id));
+    const stockDisponible = obtenerStockDisponible(producto);
+    const cantidadActual = Number(carrito[id] || 0);
     const totalActual = Object.values(carrito).reduce(
       (acc, cant) => acc + Number(cant || 0),
       0
     );
 
-    if (cambio > 0 && totalActual + cambio > LIMITE_MAX_CARRITO) {
-      setAvisoLimiteCarrito(
-        `Has alcanzado el límite máximo de ${LIMITE_MAX_CARRITO} productos por pedido.`
-      );
-      return false;
+    if (cambio > 0) {
+      if (stockDisponible !== null && cantidadActual + cambio > stockDisponible) {
+        setAvisoLimiteCarrito(
+          stockDisponible <= 0
+            ? `No es posible agregar "${producto?.nombre || 'este producto'}" por falta de disponibilidad.`
+            : `No es posible agregar más unidades de "${producto?.nombre || 'este producto'}" por falta de disponibilidad (solo hay ${stockDisponible} disponible${stockDisponible === 1 ? '' : 's'}).`
+        );
+        return false;
+      }
+
+      if (totalActual + cambio > LIMITE_MAX_CARRITO) {
+        setAvisoLimiteCarrito(
+          `Has alcanzado el límite máximo de ${LIMITE_MAX_CARRITO} productos por pedido.`
+        );
+        return false;
+      }
+
+      if (stockDisponible !== null && cantidadActual + cambio === stockDisponible) {
+        setAvisoLimiteCarrito(
+          `Alcanzaste el límite disponible de "${producto?.nombre || 'este producto'}" (${stockDisponible} unidad${stockDisponible === 1 ? '' : 'es'}). No es posible agregar más por falta de disponibilidad.`
+        );
+      } else if (totalActual + cambio === LIMITE_MAX_CARRITO) {
+        setAvisoLimiteCarrito(
+          `Has alcanzado el límite máximo de ${LIMITE_MAX_CARRITO} productos por pedido.`
+        );
+      } else {
+        setAvisoLimiteCarrito('');
+      }
+    } else {
+      setAvisoLimiteCarrito('');
     }
 
-    setAvisoLimiteCarrito('');
-
     setCarrito((prev) => {
-      const cantidadActual = prev[id] || 0;
-      const nuevaCantidad = cantidadActual + cambio;
+      const actual = prev[id] || 0;
+      const nuevaCantidad = actual + cambio;
 
       if (nuevaCantidad <= 0) {
         const nuevas = { ...prev };
@@ -468,7 +512,15 @@ const HomeComprador = ({
                 </p>
               )}
 
-            {productosFiltrados.map((producto) => (
+            {productosFiltrados.map((producto) => {
+              const stockDisponible = obtenerStockDisponible(producto);
+              const cantidadEnCarrito = Number(carrito[producto.id] || 0);
+              const sinStock = stockDisponible !== null && stockDisponible <= 0;
+              const enLimiteStock = stockDisponible !== null && cantidadEnCarrito >= stockDisponible;
+              const enLimiteCarrito = totalArticulos >= LIMITE_MAX_CARRITO;
+              const bloqueadoAgregar = sinStock || enLimiteStock || enLimiteCarrito;
+
+              return (
               <div
                 key={producto.id}
                 className="bg-white rounded-2xl p-3 shadow-sm border border-gray-100 flex items-center gap-4 cursor-pointer hover:shadow-md transition-shadow"
@@ -502,9 +554,28 @@ const HomeComprador = ({
                     )}
                   </div>
 
-                  <p className="text-[#FF8C00] font-black text-sm mt-1">
-                    ${producto.precio}
-                  </p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <p className="text-[#FF8C00] font-black text-sm">
+                      ${producto.precio}
+                    </p>
+                    {stockDisponible !== null && (
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                          sinStock
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : enLimiteStock
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {sinStock
+                          ? 'Agotado'
+                          : enLimiteStock
+                            ? `Máx. disp. (${stockDisponible})`
+                            : `${stockDisponible} disp.`}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div onClick={(e) => e.stopPropagation()}>
@@ -521,14 +592,18 @@ const HomeComprador = ({
                       </span>
                       <button
                         onClick={(e) => manejarCantidad(e, producto.id, 1)}
-                        disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                        disabled={bloqueadoAgregar}
                         title={
-                          totalArticulos >= LIMITE_MAX_CARRITO
-                            ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
-                            : 'Agregar una unidad'
+                          sinStock
+                            ? 'Sin disponibilidad'
+                            : enLimiteStock
+                              ? `Solo hay ${stockDisponible} disponibles`
+                              : enLimiteCarrito
+                                ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
+                                : 'Agregar una unidad'
                         }
                         className={`w-6 h-6 rounded-full font-bold shadow-sm transition-transform ${
-                          totalArticulos >= LIMITE_MAX_CARRITO
+                          bloqueadoAgregar
                             ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                             : 'bg-[#FF8C00] text-white active:scale-90'
                         }`}
@@ -539,14 +614,16 @@ const HomeComprador = ({
                   ) : (
                     <button
                       onClick={(e) => manejarCantidad(e, producto.id, 1)}
-                      disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                      disabled={bloqueadoAgregar}
                       title={
-                        totalArticulos >= LIMITE_MAX_CARRITO
-                          ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
-                          : 'Agregar al carrito'
+                        sinStock
+                          ? 'Sin disponibilidad'
+                          : enLimiteCarrito
+                            ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
+                            : 'Agregar al carrito'
                       }
                       className={`w-8 h-8 rounded-full font-bold shadow-md transition-transform ${
-                        totalArticulos >= LIMITE_MAX_CARRITO
+                        bloqueadoAgregar
                           ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                           : 'bg-[#FF8C00] text-white active:scale-95'
                       }`}
@@ -556,7 +633,8 @@ const HomeComprador = ({
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -628,24 +706,34 @@ const HomeComprador = ({
                         const producto = productos.find(
                           (p) => String(p.id) === String(id)
                         );
+                        const stockDisponible = obtenerStockDisponible(producto);
+                        const enLimiteStock = stockDisponible !== null && Number(cantidad) >= stockDisponible;
+                        const bloqueadoMas = enLimiteStock || totalArticulos >= LIMITE_MAX_CARRITO;
 
                         return (
                           <div
                             key={id}
-                            className="flex items-center gap-3 bg-gray-50 rounded-xl p-3 border border-gray-100"
+                            className="flex items-center gap-2.5 bg-gray-50 rounded-xl p-3 border border-gray-100"
                           >
                             <div className="flex-1 min-w-0">
                               <p className="font-bold text-sm text-gray-800 truncate">
                                 {producto?.nombre || 'Producto no disponible'}
                               </p>
-                              <p className="text-xs text-gray-500">
-                                {producto
-                                  ? `$${(Number(producto.precio) * Number(cantidad)).toFixed(2)}`
-                                  : 'Actualiza el catálogo'}
-                              </p>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <p className="text-xs text-gray-500">
+                                  {producto
+                                    ? `$${(Number(producto.precio) * Number(cantidad)).toFixed(2)}`
+                                    : 'Actualiza el catálogo'}
+                                </p>
+                                {stockDisponible !== null && (
+                                  <span className={`text-[10px] font-bold ${enLimiteStock ? 'text-amber-700' : 'text-gray-400'}`}>
+                                    · Disp: {stockDisponible}
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 aria-label="Quitar una unidad"
@@ -660,15 +748,31 @@ const HomeComprador = ({
                               <button
                                 type="button"
                                 aria-label="Agregar una unidad"
-                                disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                                disabled={bloqueadoMas}
+                                title={
+                                  enLimiteStock
+                                    ? `Solo hay ${stockDisponible} disponibles`
+                                    : totalArticulos >= LIMITE_MAX_CARRITO
+                                      ? `Límite de ${LIMITE_MAX_CARRITO} productos alcanzado`
+                                      : 'Agregar una unidad'
+                                }
                                 onClick={(e) => manejarCantidad(e, id, 1)}
                                 className={`w-8 h-8 rounded-full font-bold ${
-                                  totalArticulos >= LIMITE_MAX_CARRITO
+                                  bloqueadoMas
                                     ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                                     : 'bg-[#FF8C00] text-white'
                                 }`}
                               >
                                 +
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Eliminar todas las unidades de ${producto?.nombre || 'este producto'}`}
+                                title="Eliminar todo de este producto"
+                                onClick={(e) => eliminarProductoCarrito(e, id)}
+                                className="ml-1 w-8 h-8 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 flex items-center justify-center text-sm active:scale-95 transition-transform"
+                              >
+                                🗑️
                               </button>
                             </div>
                           </div>
@@ -744,10 +848,26 @@ const HomeComprador = ({
                 Se generará un pedido por vendedor.
               </p>
 
-              <div className="text-xs font-bold text-gray-700">
-                <label htmlFor="punto-entrega-ito">
+              <div className="text-xs font-bold text-gray-700 space-y-2">
+                <label htmlFor="punto-entrega-ito" className="block">
                   Punto de entrega en el ITO
                 </label>
+
+                <select
+                  value={EDIFICIOS_ITO.includes(puntoEntrega) ? puntoEntrega : ''}
+                  onChange={(e) => {
+                    if (e.target.value) setPuntoEntrega(e.target.value);
+                  }}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-3 bg-white outline-none focus:ring-2 focus:ring-orange-400"
+                  aria-label="Elegir edificio del ITO"
+                >
+                  <option value="">Elegir edificio del ITO (A - S)</option>
+                  {EDIFICIOS_ITO.map((edificio) => (
+                    <option key={edificio} value={edificio}>
+                      {edificio}
+                    </option>
+                  ))}
+                </select>
 
                 {direccionesGuardadas.length > 0 && (
                   <select
@@ -758,12 +878,14 @@ const HomeComprador = ({
                         ? puntoEntrega
                         : ''
                     }
-                    onChange={(e) => setPuntoEntrega(e.target.value)}
-                    className="w-full mt-2 border border-gray-200 rounded-xl px-3 py-3 bg-white outline-none focus:ring-2 focus:ring-orange-400"
+                    onChange={(e) => {
+                      if (e.target.value) setPuntoEntrega(e.target.value);
+                    }}
+                    className="w-full border border-gray-200 rounded-xl px-3 py-3 bg-white outline-none focus:ring-2 focus:ring-orange-400"
                     aria-label="Seleccionar punto de entrega guardado"
                   >
                     <option value="">
-                      Seleccionar punto guardado
+                      O elegir un punto guardado de Mi Cuenta
                     </option>
 
                     {direccionesGuardadas.map((direccion) => (
@@ -788,11 +910,12 @@ const HomeComprador = ({
                   maxLength={200}
                   minLength={5}
                   required
-                  placeholder="O escribe otro punto de entrega"
-                  list="edificios-compra-ito"
-                  className="w-full mt-2 border border-gray-200 rounded-xl px-3 py-3 outline-none focus:ring-2 focus:ring-orange-400"
+                  placeholder="Detalla el lugar de entrega (ej. Edificio L - Salón L3)"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-3 outline-none focus:ring-2 focus:ring-orange-400"
                 />
-                <datalist id="edificios-compra-ito">{EDIFICIOS_ITO.map(l => <option key={l} value={l} />)}</datalist>
+                <span className="block text-[11px] font-normal text-gray-500">
+                  Puedes elegir un edificio directamente aquí y agregar tu salón o referencia.
+                </span>
               </div>
 
               <label className="block text-xs font-bold text-gray-700">
@@ -1085,10 +1208,26 @@ const HomeComprador = ({
               </div>
 
               {/* Acciones inferiores fijas: misma función de agregar al carrito */}
-              <div className="shrink-0 border-t border-[#E5EAF3] bg-white px-5 pt-3 pb-6 shadow-[0_-8px_32px_rgba(18,38,72,0.08)]">
+              {(() => {
+                const stockModal = obtenerStockDisponible(productoSeleccionado);
+                const cantModal = Number(carrito[productoSeleccionado.id] || 0);
+                const sinStockModal = stockModal !== null && stockModal <= 0;
+                const enLimiteStockModal = stockModal !== null && cantModal >= stockModal;
+                const enLimiteCarritoModal = totalArticulos >= LIMITE_MAX_CARRITO;
+                const bloqueadoModal = sinStockModal || enLimiteStockModal || enLimiteCarritoModal;
+
+                return (
+              <div className="shrink-0 border-t border-[#E5EAF3] bg-white px-5 pt-3 pb-6 shadow-[0_-8px_32px_rgba(18,38,72,0.08)] space-y-2">
+                {(sinStockModal || enLimiteStockModal) && (
+                  <p role="alert" className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 text-center">
+                    ⚠️ {sinStockModal
+                      ? 'Este producto no tiene unidades disponibles por el momento.'
+                      : `No es posible agregar más unidades por falta de disponibilidad (solo hay ${stockModal} disponible${stockModal === 1 ? '' : 's'}).`}
+                  </p>
+                )}
                 <button
                   type="button"
-                  disabled={totalArticulos >= LIMITE_MAX_CARRITO}
+                  disabled={bloqueadoModal}
                   onClick={() => {
                     const ok = manejarCantidad(
                       { stopPropagation: () => {} },
@@ -1098,7 +1237,7 @@ const HomeComprador = ({
                     if (ok) setProductoSeleccionado(null);
                   }}
                   className={`flex w-full items-center justify-center gap-3 rounded-2xl px-4 py-4 text-sm font-black text-white shadow-[0_8px_20px_rgba(10,56,149,0.25)] transition-transform ${
-                    totalArticulos >= LIMITE_MAX_CARRITO
+                    bloqueadoModal
                       ? 'bg-gray-400 cursor-not-allowed'
                       : 'bg-gradient-to-r from-[#0A3895] to-[#1555B7] hover:brightness-110 active:scale-[0.98]'
                   }`}
@@ -1106,14 +1245,20 @@ const HomeComprador = ({
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M3 4h2l2.2 11h11.4l2-8H6" /><circle cx="10" cy="20" r="1" /><circle cx="18" cy="20" r="1" /><path d="M13 8v6m-3-3h6" />
                   </svg>
-                  {totalArticulos >= LIMITE_MAX_CARRITO
-                    ? `Límite alcanzado (${LIMITE_MAX_CARRITO} productos)`
-                    : 'Agregar al carrito'}
+                  {sinStockModal
+                    ? 'Sin disponibilidad'
+                    : enLimiteStockModal
+                      ? `Máximo disponible (${stockModal})`
+                      : enLimiteCarritoModal
+                        ? `Límite alcanzado (${LIMITE_MAX_CARRITO} productos)`
+                        : 'Agregar al carrito'}
                   <span className="ml-auto rounded-lg bg-white/15 px-2 py-1 text-[11px] font-bold">
                     {totalArticulos}/{LIMITE_MAX_CARRITO}
                   </span>
                 </button>
               </div>
+                );
+              })()}
             </div>
           </div>
         )}

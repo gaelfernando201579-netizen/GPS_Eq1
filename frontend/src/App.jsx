@@ -1054,6 +1054,7 @@ function App() {
     nombre: nuevoProd.nombre,
     descripcion: nuevoProd.definicion || nuevoProd.comentario || '',
     precio: nuevoProd.precio,
+    cantidad_disponible: Number.isInteger(Number(nuevoProd.cantidad_disponible)) ? Number(nuevoProd.cantidad_disponible) : 10,
     categoria: nuevoProd.categoria,
     imagen_url: nuevoProd.imagen_url || '',
     claveCreacion: nuevoProd.claveCreacion
@@ -1063,6 +1064,7 @@ function App() {
     nombre: cambios.nombre,
     descripcion: cambios.definicion || cambios.comentario || '',
     precio: cambios.precio,
+    cantidad_disponible: Number.isInteger(Number(cambios.cantidad_disponible)) ? Number(cambios.cantidad_disponible) : undefined,
     categoria: cambios.categoria,
     imagen_url: cambios.imagen_url || ''
   });
