@@ -93,38 +93,61 @@ export async function crearPedido(req, res) {
 
     if (
       typeof horarioEntrega !== 'string' ||
-      !Number.isFinite(fechaEntrega.getTime()) ||
-      fechaEntrega.getTime() <= Date.now() ||
-      fechaEntrega.getTime() > Date.now() + 30 * 86400000
+      !Number.isFinite(fechaEntrega.getTime())
     ) {
       throw errorCliente(
-        'Selecciona una fecha y hora futuras dentro de los próximos 30 días.'
+        'Selecciona una fecha y hora de entrega válidas.'
       );
     }
 
-    const partesHora = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'America/Mexico_City',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23'
-    }).formatToParts(fechaEntrega);
+    const obtenerPartesMexico = (fechaObj) => {
+      const partes = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Mexico_City',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+      }).formatToParts(fechaObj);
+      const dia = partes.find((p) => p.type === 'weekday')?.value || '';
+      const horaVal = Number(partes.find((p) => p.type === 'hour')?.value);
+      const minutoVal = Number(partes.find((p) => p.type === 'minute')?.value);
+      return { dia, hora: horaVal, minuto: minutoVal, minutos: horaVal * 60 + minutoVal };
+    };
 
-    const hora = Number(
-      partesHora.find((parte) => parte.type === 'hour')?.value
-    );
-
-    const minuto = Number(
-      partesHora.find((parte) => parte.type === 'minute')?.value
-    );
-
-    const minutosDelDia = hora * 60 + minuto;
-
-    if (
-      minutosDelDia < 7 * 60 ||
-      minutosDelDia > 20 * 60
-    ) {
+    const entregaMx = obtenerPartesMexico(fechaEntrega);
+    if (entregaMx.dia === 'Sun') {
       throw errorCliente(
-        'La hora de entrega debe estar entre las 7:00 a. m. y las 8:00 p. m.'
+        'No hay entregas los domingos. Selecciona una fecha de lunes a sábado.'
+      );
+    }
+
+    if (entregaMx.minutos < 7 * 60) {
+      throw errorCliente(
+        'El horario de entregas comienza a partir de las 7:00 a. m.'
+      );
+    }
+
+    if (entregaMx.dia === 'Sat') {
+      if (entregaMx.minutos > 14 * 60) {
+        throw errorCliente(
+          'Los sábados el horario de entrega es de 7:00 a. m. a 2:00 p. m.'
+        );
+      }
+    } else if (entregaMx.minutos > 19 * 60) {
+      throw errorCliente(
+        'El sistema se encuentra cerrado para realizar ventas después de las 7'
+      );
+    }
+
+    if (fechaEntrega.getTime() <= Date.now()) {
+      throw errorCliente(
+        'La fecha u hora seleccionada ya pasó. Elige una fecha y hora posterior a la actual.'
+      );
+    }
+
+    if (fechaEntrega.getTime() > Date.now() + 30 * 86400000) {
+      throw errorCliente(
+        'Selecciona una fecha dentro de los próximos 30 días.'
       );
     }
 
@@ -416,6 +439,9 @@ async function consultarPedidos(req, res, campo) {
          rp.lugar_recoleccion,
          rp.punto_entrega AS punto_entrega_reparto,
          rp.comision AS comision_repartidor,
+         rp.confirmacion_comprador AS confirmacion_envio,
+         COALESCE(p.costo_envio, 0) AS costo_envio,
+         COALESCE(p.aviso_envio_rechazado, FALSE) AS aviso_envio_rechazado,
 
          p.comentario_entrega_comprador,
          p.comentario_entrega_vendedor,
@@ -481,7 +507,6 @@ async function consultarPedidos(req, res, campo) {
          AND p.oculto_por_retiro_vendedor = FALSE
 
        ORDER BY
-         COALESCE(rp.fecha_creacion, p.fecha_pedido) DESC,
          p.id_pedido DESC,
          d.id_producto`,
       [Number(req.usuario.id)]
@@ -513,6 +538,9 @@ async function consultarPedidos(req, res, campo) {
 
           requiereRepartidor: fila.estado_reparto !== null,
           estadoReparto: fila.estado_reparto,
+          confirmacionEnvio: fila.confirmacion_envio || null,
+          costoEnvio: Number(fila.costo_envio || 0),
+          avisoEnvioRechazado: Boolean(fila.aviso_envio_rechazado),
 
           repartidorId: fila.id_repartidor,
           repartidorAsignado: fila.repartidor_nombre || null,

@@ -15,8 +15,17 @@ async function buscarPedido(req, res) {
   }
 
   const resultado = await pool.query(
-    `SELECT id_pedido, estado FROM public.pedidos
-     WHERE id_pedido = $1 AND id_comprador = $2`,
+    `SELECT p.id_pedido,
+            p.estado,
+            p.id_vendedor,
+            v.nombre AS vendedor_nombre,
+            dtv.banco AS transferencia_banco,
+            dtv.titular AS transferencia_titular,
+            dtv.clabe AS transferencia_clabe
+     FROM public.pedidos p
+     LEFT JOIN public.usuarios v ON v.id_usuario = p.id_vendedor
+     LEFT JOIN public.datos_transferencia_vendedor dtv ON dtv.id_vendedor = p.id_vendedor
+     WHERE p.id_pedido = $1 AND p.id_comprador = $2`,
     [pedido, comprador]
   );
 
@@ -30,7 +39,8 @@ async function buscarPedido(req, res) {
 
 export async function obtenerMetodoPedido(req, res) {
   try {
-    if (!await buscarPedido(req, res)) return;
+    const pedido = await buscarPedido(req, res);
+    if (!pedido) return;
 
     const resultado = await pool.query(
       `SELECT metodo, id_tarjeta::text AS "idTarjeta", fecha_actualizacion
@@ -39,9 +49,19 @@ export async function obtenerMetodoPedido(req, res) {
       [req.params.id, req.usuario.id]
     );
 
-    res.set('Cache-Control', 'no-store').json(
-      resultado.rows[0] || { metodo: '', idTarjeta: null }
-    );
+    const datosTransferenciaVendedor = pedido.transferencia_clabe
+      ? {
+          banco: pedido.transferencia_banco,
+          titular: pedido.transferencia_titular,
+          clabe: pedido.transferencia_clabe
+        }
+      : null;
+
+    res.set('Cache-Control', 'no-store').json({
+      ...(resultado.rows[0] || { metodo: '', idTarjeta: null }),
+      vendedorNombre: pedido.vendedor_nombre || '',
+      datosTransferenciaVendedor
+    });
   } catch (error) {
     console.error('Consultando método de pago:', error);
     res.status(500).json({ mensaje: 'No se pudo consultar el método de pago.' });

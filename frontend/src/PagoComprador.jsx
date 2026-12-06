@@ -4,12 +4,6 @@ import FormularioTarjetaDemo from './FormularioTarjetaDemo.jsx';
 import { obtenerTarjetas } from './tarjetasDemo.js';
 import { API_URL, obtenerTokenSesion } from './config/api';
 
-const BANCO = {
-  banco: 'Banco CAMPY (pruebas)',
-  titular: 'CAMPY CAMPUS DELIVERY',
-  clabe: '000000000000000000'
-};
-
 const dinero = monto =>
   new Intl.NumberFormat('es-MX', {
     style: 'currency',
@@ -45,6 +39,8 @@ export default function PagoComprador({
   const [agregando, setAgregando] = useState(false);
   const [mensaje, setMensaje] = useState('');
   const [guardandoMetodo, setGuardandoMetodo] = useState(false);
+  const [datosTransferencia, setDatosTransferencia] = useState(null);
+  const [vendedorNombre, setVendedorNombre] = useState('');
 
   useEffect(() => {
     let vigente = true;
@@ -83,6 +79,8 @@ export default function PagoComprador({
         if (!vigente) return;
         setMetodo((guardado.metodo || '').toLowerCase());
         if (guardado.idTarjeta) setTarjetaSeleccionada(guardado.idTarjeta);
+        setDatosTransferencia(guardado.datosTransferenciaVendedor || null);
+        setVendedorNombre(guardado.vendedorNombre || '');
       } catch (error) {
         if (vigente) setMensaje(error.message);
       }
@@ -131,18 +129,13 @@ export default function PagoComprador({
         </strong>
       </div>
 
-      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
-        Entorno de pruebas: no ingreses datos bancarios reales
-        ni transfieras dinero.
-      </p>
-
       {cancelado ? (
         <p className="text-red-700">
           Este pedido fue cancelado.
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
 
             <button
               type="button"
@@ -151,10 +144,10 @@ export default function PagoComprador({
                 setMetodo('transferencia');
                 setMensaje('');
               }}
-              className={`rounded-xl border-2 p-3 text-xs font-bold ${
+              className={`rounded-xl border-2 px-1.5 py-2.5 text-[11px] font-bold text-center flex items-center justify-center whitespace-nowrap ${
                 metodo === 'transferencia'
-                  ? 'border-[#0A3895] bg-white'
-                  : 'border-gray-200 bg-white'
+                  ? 'border-[#0A3895] bg-white text-[#0A3895]'
+                  : 'border-gray-200 bg-white text-gray-700'
               }`}
             >
               Transferencia
@@ -167,31 +160,30 @@ export default function PagoComprador({
                 setMetodo('tarjeta');
                 setMensaje('');
               }}
-              className={`rounded-xl border-2 p-3 text-xs font-bold ${
+              className={`rounded-xl border-2 px-1.5 py-2.5 text-[11px] font-bold text-center flex items-center justify-center whitespace-nowrap ${
                 metodo === 'tarjeta'
-                  ? 'border-[#0A3895] bg-white'
-                  : 'border-gray-200 bg-white'
+                  ? 'border-[#0A3895] bg-white text-[#0A3895]'
+                  : 'border-gray-200 bg-white text-gray-700'
               }`}
             >
               Tarjeta
             </button>
 
-<button
-  type="button"
-  aria-pressed={metodo === 'efectivo'}
-  onClick={() => {
-    setMetodo('efectivo');
-    setMensaje('');
-  }}
-  className={`rounded-xl border-2 p-3 text-xs font-bold ${
-    metodo === 'efectivo'
-      ? 'border-[#0A3895] bg-white'
-      : 'border-gray-200 bg-white'
-  }`}
->
-  Efectivo
-</button>
-
+            <button
+              type="button"
+              aria-pressed={metodo === 'efectivo'}
+              onClick={() => {
+                setMetodo('efectivo');
+                setMensaje('');
+              }}
+              className={`rounded-xl border-2 px-1.5 py-2.5 text-[11px] font-bold text-center flex items-center justify-center whitespace-nowrap ${
+                metodo === 'efectivo'
+                  ? 'border-[#0A3895] bg-white text-[#0A3895]'
+                  : 'border-gray-200 bg-white text-gray-700'
+              }`}
+            >
+              Efectivo
+            </button>
 
           </div>
 
@@ -218,42 +210,52 @@ export default function PagoComprador({
 
 
           {metodo === 'transferencia' && (
-            
             <div className="mt-3 bg-white rounded-xl p-3 space-y-2 text-xs">
-
               <h4 className="font-bold text-[#0A3895]">
-                Datos para transferencia
+                Datos para transferencia{vendedorNombre ? ` · ${vendedorNombre}` : ''}
               </h4>
 
-              <p>
-                Banco: <strong>{BANCO.banco}</strong>
-              </p>
+              {datosTransferencia ? (
+                <>
+                  <p>
+                    Banco: <strong>{datosTransferencia.banco}</strong>
+                  </p>
 
-              <p>
-                Titular: <strong>{BANCO.titular}</strong>
-              </p>
+                  <p>
+                    Titular: <strong>{datosTransferencia.titular}</strong>
+                  </p>
 
-              <p>
-                CLABE: <strong>{BANCO.clabe}</strong>
-                <button type="button" className="ml-2 rounded-lg bg-blue-100 text-blue-800 px-2 py-1 text-[10px] font-bold"
-                  onClick={async () => {
-                    try { await navigator.clipboard.writeText(BANCO.clabe); setMensaje('Número de transferencia copiado.'); }
-                    catch { setMensaje('Selecciona el número para copiarlo.'); }
-                  }}>Copiar</button>
-              </p>
+                  <p>
+                    CLABE / Cuenta: <strong className="font-mono">{String(datosTransferencia.clabe || '').replace(/\D/g, '').replace(/(.{4})(?=.)/g, '$1 ')}</strong>
+                    <button
+                      type="button"
+                      className="ml-2 rounded-lg bg-blue-100 text-blue-800 px-2 py-1 text-[10px] font-bold"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(datosTransferencia.clabe);
+                          setMensaje('Número de transferencia copiado.');
+                        } catch {
+                          setMensaje('Selecciona el número para copiarlo.');
+                        }
+                      }}
+                    >
+                      Copiar
+                    </button>
+                  </p>
 
-              <p>
-                Monto: <strong>{dinero(total)}</strong>
-              </p>
+                  <p>
+                    Monto: <strong>{dinero(total)}</strong>
+                  </p>
 
-              <p>
-                Concepto: <strong>CAMPY-{pedidoId}</strong>
-              </p>
-
-              <p className="text-amber-800">
-                Cuenta ficticia: no realices transferencias.
-              </p>
-
+                  <p>
+                    Concepto: <strong>CAMPY-{pedidoId}</strong>
+                  </p>
+                </>
+              ) : (
+                <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
+                  Este vendedor aún no ha registrado sus datos para transferencia en su perfil. Puedes elegir otro método de pago o solicitarle sus datos.
+                </p>
+              )}
             </div>
           )}
 

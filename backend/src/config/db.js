@@ -207,6 +207,21 @@ export async function ensureRecoverySchema() {
     `);
     await pool.query(`
       GRANT EXECUTE ON FUNCTION public.verificar_correo_recuperacion(TEXT) TO anon, authenticated, service_role;
+      CREATE TABLE IF NOT EXISTS public.datos_transferencia_vendedor (
+        id_vendedor INTEGER PRIMARY KEY REFERENCES public.usuarios(id_usuario) ON DELETE CASCADE,
+        banco VARCHAR(80) NOT NULL,
+        titular VARCHAR(120) NOT NULL,
+        clabe VARCHAR(32) NOT NULL,
+        fecha_actualizacion TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE public.pedidos
+        ADD COLUMN IF NOT EXISTS costo_envio NUMERIC(10, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE public.pedidos
+        ADD COLUMN IF NOT EXISTS aviso_envio_rechazado BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE public.pedido_repartos
+        ADD COLUMN IF NOT EXISTS confirmacion_comprador VARCHAR(20) NOT NULL DEFAULT 'Aceptado';
+
       GRANT EXECUTE ON FUNCTION public.actualizar_password_recuperacion(TEXT, TEXT) TO anon, authenticated, service_role;
       GRANT EXECUTE ON FUNCTION public.cambiar_password_usuario_rpc(TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
       GRANT EXECUTE ON FUNCTION public.registrar_usuario_rpc(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;

@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import logoCampy from './assets/logo.png';
 import NavegacionComprador from './NavegacionComprador.jsx';
-import { API_URL } from './config/api';
+import { API_URL, obtenerTokenSesion } from './config/api';
 import imgTodo from './assets/TODO.png';
 import imgComida from './assets/comida.png';
 import imgPostres from './assets/postres.png';
@@ -123,6 +123,47 @@ const HomeComprador = ({
   const [errorPedido, setErrorPedido] = useState('');
   const [avisoLimiteCarrito, setAvisoLimiteCarrito] = useState('');
   const [busqueda, setBusqueda] = useState('');
+  const [transferenciasVendedores, setTransferenciasVendedores] = useState([]);
+  const [cargandoTransferencias, setCargandoTransferencias] = useState(false);
+  const [clabeCopiada, setClabeCopiada] = useState('');
+
+  useEffect(() => {
+    if (!checkoutAbierto || metodoPago !== 'transferencia') return;
+    let vigente = true;
+    const token = obtenerTokenSesion();
+    if (!token) return;
+    const vendedoresIds = [
+      ...new Set(
+        Object.keys(carrito)
+          .map((id) => productos.find((p) => String(p.id) === String(id))?.id_vendedor)
+          .filter((vId) => Number.isSafeInteger(Number(vId)) && Number(vId) > 0)
+      )
+    ];
+    if (!vendedoresIds.length) {
+      setTransferenciasVendedores([]);
+      return;
+    }
+    setCargandoTransferencias(true);
+    Promise.all(
+      vendedoresIds.map(async (vId) => {
+        try {
+          const r = await fetch(`${API_URL}/api/usuarios/${vId}/datos-transferencia`, {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          if (!r.ok) return null;
+          return await r.json();
+        } catch {
+          return null;
+        }
+      })
+    ).then((resultados) => {
+      if (vigente) {
+        setTransferenciasVendedores(resultados.filter(Boolean));
+        setCargandoTransferencias(false);
+      }
+    });
+    return () => { vigente = false; };
+  }, [checkoutAbierto, metodoPago, carrito, productos]);
 
   const imagenCategoria = (categoria) => {
     const texto = categoria
@@ -273,8 +314,28 @@ const HomeComprador = ({
       return 'Selecciona una fecha y hora de entrega válidas.';
     }
 
+    const diaSemana = fecha.getDay();
+    if (diaSemana === 0) {
+      return 'No hay entregas los domingos. Selecciona un día de lunes a sábado.';
+    }
+
+    const minutos =
+      fecha.getHours() * 60 + fecha.getMinutes();
+
+    if (minutos < 7 * 60) {
+      return 'El horario de entregas comienza a partir de las 7:00 a. m.';
+    }
+
+    if (diaSemana === 6) {
+      if (minutos > 14 * 60) {
+        return 'Los sábados el horario de entrega es de 7:00 a. m. a 2:00 p. m.';
+      }
+    } else if (minutos > 19 * 60) {
+      return 'El sistema se encuentra cerrado para realizar ventas después de las 7';
+    }
+
     if (fecha <= ahora) {
-      return 'Selecciona una fecha y hora que todavía no hayan pasado. Puedes elegir hoy si la hora es futura.';
+      return 'La fecha u hora seleccionada ya pasó. Elige una fecha y hora posterior a la actual.';
     }
 
     if (
@@ -282,13 +343,6 @@ const HomeComprador = ({
       ahora.getTime() + 30 * 24 * 60 * 60 * 1000
     ) {
       return 'Selecciona una fecha dentro de los próximos 30 días.';
-    }
-
-    const minutos =
-      fecha.getHours() * 60 + fecha.getMinutes();
-
-    if (minutos < 7 * 60 || minutos > 20 * 60) {
-      return 'Solo puedes elegir horarios de entrega entre las 7:00 a. m. y las 8:00 p. m.';
     }
 
     return '';
@@ -826,7 +880,7 @@ const HomeComprador = ({
 
             <form
               onSubmit={confirmarPedido}
-              className="relative bg-white w-full rounded-t-[30px] p-6 pb-8 shadow-xl space-y-4"
+              className="relative bg-white w-full max-h-[90%] overflow-y-auto rounded-t-[30px] p-6 pb-8 shadow-xl space-y-4"
             >
               <div className="flex justify-between items-center">
                 <h2 className="font-black text-lg text-[#0A3895]">
@@ -936,8 +990,7 @@ const HomeComprador = ({
                 />
 
                 <span className="block mt-1 text-[11px] text-gray-500">
-                  Puedes elegir hoy si la hora aún no ha pasado.
-                  Horario: 7:00 a. m. a 8:00 p. m. (máximo 30 días).
+                  Horario: Lun–Vie 7:00 a. m. a 7:00 p. m. · Sáb 7:00 a. m. a 2:00 p. m. (Domingos cerrado).
                 </span>
               </label>
 
@@ -952,6 +1005,50 @@ const HomeComprador = ({
                     </button>
                   ))}
                 </div>
+                {metodoPago==='transferencia' && (
+                  <div className="bg-white rounded-xl border border-blue-100 p-3 space-y-2 text-xs">
+                    <p className="font-bold text-[#0A3895]">Datos para transferencia del vendedor</p>
+                    {cargandoTransferencias ? (
+                      <p className="text-[11px] text-gray-500">Cargando datos bancarios del vendedor...</p>
+                    ) : transferenciasVendedores.length > 0 ? (
+                      transferenciasVendedores.map((v) => (
+                        <div key={v.idVendedor} className="rounded-lg bg-[#F4F7FD] p-2.5 space-y-1">
+                          <p className="font-bold text-gray-800">{v.vendedorNombre}</p>
+                          {v.datosTransferencia ? (
+                            <>
+                              <p className="text-gray-700">Banco: <strong>{v.datosTransferencia.banco}</strong></p>
+                              <p className="text-gray-700">Titular: <strong>{v.datosTransferencia.titular}</strong></p>
+                              <p className="text-gray-700">
+                                CLABE / Cuenta: <strong className="font-mono">{String(v.datosTransferencia.clabe || '').replace(/\D/g, '').replace(/(.{4})(?=.)/g, '$1 ')}</strong>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(v.datosTransferencia.clabe);
+                                      setClabeCopiada(String(v.idVendedor));
+                                      setTimeout(() => setClabeCopiada(''), 2000);
+                                    } catch {}
+                                  }}
+                                  className="ml-2 rounded-lg bg-blue-100 text-blue-800 px-2 py-0.5 text-[10px] font-bold"
+                                >
+                                  {clabeCopiada === String(v.idVendedor) ? 'Copiado ✓' : 'Copiar'}
+                                </button>
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-[11px] text-amber-800">
+                              Este vendedor aún no ha configurado sus datos para transferencia en su perfil.
+                            </p>
+                          )}
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-[11px] text-gray-500">
+                        Al confirmar tu pedido podrás consultar los datos de transferencia en Mis Pedidos.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {metodoPago==='tarjeta' && (
                   <div>
                     <label className="text-xs text-gray-700">Tarjeta de prueba guardada</label>

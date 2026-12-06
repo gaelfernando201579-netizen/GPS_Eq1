@@ -22,12 +22,14 @@ const MisPedidos = ({
   actualizandoPedidos = false,
   refrescarPedidos = () => {},
   cambiarEstadoPedido,
+  responderConfirmacionEnvio,
   usuarioId,
   onCalificacionGuardada = () => {}
 }) => {
 
   const [filtroPedidos, setFiltroPedidos] = useState('todos'); // 'todos' | 'activos' | 'completados'
   const [errorConfirmacion, setErrorConfirmacion] = useState('');
+  const [respondiendoEnvioId, setRespondiendoEnvioId] = useState(null);
   const [confirmandoId, setConfirmandoId] = useState(null);
 
   // Nuevos estados para el sistema de calificaciones
@@ -60,13 +62,12 @@ const MisPedidos = ({
   };
 
   const prioridadEstadoPedido = (ped) => {
-    if (ped.estado === 'En el punto de entrega') return 0;
-    if (ped.estado === 'En camino') return 1;
-    if (ped.estado === 'En preparación' || ped.estado === 'Aceptado') return 2;
-    if (ped.estado === 'Pendiente') return 3;
-    if (ped.estado === 'Entregado') return 4;
-    if (ped.estado === 'Cancelado') return 5;
-    return 6;
+    if (ped.requiereRepartidor && ped.confirmacionEnvio === 'Pendiente' && !['Entregado', 'Cancelado'].includes(ped.estado)) return 0;
+    if (ped.estado === 'Pendiente') return 1;
+    if (!['Entregado', 'Cancelado'].includes(ped.estado)) return 2;
+    if (ped.estado === 'Entregado') return 3;
+    if (ped.estado === 'Cancelado') return 4;
+    return 5;
   };
 
   const pedidosOrdenados = [...pedidosVendedor].sort((a, b) => {
@@ -257,6 +258,59 @@ const MisPedidos = ({
                   <span className="text-gray-400 text-[10px] font-bold">Pedido #{entrega.id}</span>
                 </div>
 
+                {entrega.requiereRepartidor && entrega.confirmacionEnvio === 'Pendiente' && !estaCancelado && !estaEntregado && (
+                  <div className="bg-amber-50 border-2 border-[#FF8C00] rounded-2xl p-3.5 mb-3 space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <span className="text-lg leading-none" aria-hidden="true">🛵</span>
+                      <div>
+                        <p className="text-xs font-black text-[#0A3895]">
+                          Confirmación de envío por repartidor (+$5.00 MXN)
+                        </p>
+                        <p className="text-[11px] text-gray-700 mt-0.5 leading-snug">
+                          El vendedor solicita enviar tu pedido con un repartidor. Esto suma un costo fijo de{' '}
+                          <strong>$5.00 MXN</strong> (nuevo total:{' '}
+                          <strong>${(Number(entrega.total) + 5).toFixed(2)} MXN</strong>).
+                          Si prefieres no pagarlo, el vendedor realizará la entrega cuando se desocupe.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={respondiendoEnvioId === entrega.id}
+                        onClick={async () => {
+                          if (!responderConfirmacionEnvio) return;
+                          setRespondiendoEnvioId(entrega.id);
+                          try {
+                            await responderConfirmacionEnvio(entrega.id, true);
+                          } finally {
+                            setRespondiendoEnvioId(null);
+                          }
+                        }}
+                        className="rounded-xl bg-[#22C55E] hover:bg-[#16a34a] text-white font-black text-[11px] py-2.5 px-2 shadow-sm disabled:opacity-50"
+                      >
+                        {respondiendoEnvioId === entrega.id ? 'Procesando...' : '✓ Aceptar (+$5.00)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={respondiendoEnvioId === entrega.id}
+                        onClick={async () => {
+                          if (!responderConfirmacionEnvio) return;
+                          setRespondiendoEnvioId(entrega.id);
+                          try {
+                            await responderConfirmacionEnvio(entrega.id, false);
+                          } finally {
+                            setRespondiendoEnvioId(null);
+                          }
+                        }}
+                        className="rounded-xl bg-white border border-gray-300 text-gray-700 font-bold text-[11px] py-2.5 px-2 hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        No aceptar (vendedor)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {puedeElegirPago && (
                   <PagoComprador
                     usuarioId={usuarioId}
@@ -309,9 +363,17 @@ const MisPedidos = ({
                   ))}
                 </div>
 
-                <div className="border-t border-gray-100 my-2.5 pt-2.5 flex justify-between items-center px-1">
-                  <span className="text-xs font-bold text-gray-400 uppercase">Total del Pedido</span>
-                  <span className="text-[#FF8C00] font-black text-lg">${Number(entrega.total).toFixed(2)}</span>
+                <div className="border-t border-gray-100 my-2.5 pt-2.5 px-1 space-y-1">
+                  {Number(entrega.costoEnvio) > 0 && (
+                    <div className="flex justify-between items-center text-[11px] text-gray-500">
+                      <span>Productos: ${(Number(entrega.total) - Number(entrega.costoEnvio)).toFixed(2)}</span>
+                      <span className="font-bold text-[#0A3895]">Envío repartidor: +${Number(entrega.costoEnvio).toFixed(2)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs font-bold text-gray-400 uppercase">Total del Pedido</span>
+                    <span className="text-[#FF8C00] font-black text-lg">${Number(entrega.total).toFixed(2)}</span>
+                  </div>
                 </div>
 
                 {/* Información de entrega y repartidor */}

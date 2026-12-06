@@ -804,7 +804,7 @@ const CampyLogin = ({ alIngresar }) => {
             )}
 
             {servidorDespertando && (
-              <div role="status" className="bg-blue-950/60 border border-blue-300/40 text-white text-xs py-2.5 px-3.5 rounded-xl text-center flex items-center justify-center gap-2">
+              <div role="status" className="campy-banner-servidor bg-blue-950/80 border border-blue-300/40 text-white text-xs py-2.5 px-3.5 rounded-xl text-center flex items-center justify-center gap-2">
                 <span className="inline-block w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin shrink-0" aria-hidden="true" />
                 <span>Conectando con el servidor de CAMPY, espera unos segundos...</span>
               </div>

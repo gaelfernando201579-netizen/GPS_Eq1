@@ -1,5 +1,7 @@
 import { pool } from '../config/db.js';
 
+const COMISION_FIJA_REPARTIDOR = 5;
+
 const entero = (v) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 async function tieneRol(db, id, rol) {
   const r = await db.query(`SELECT 1 FROM public.usuario_roles ur JOIN public.roles r ON r.id_rol=ur.id_rol WHERE ur.id_usuario=$1 AND LOWER(r.nombre)=$2 LIMIT 1`, [id, rol]);
@@ -12,18 +14,17 @@ export async function aceptarPedido(req, res) {
   if (!entero(id) || !entero(vendedor)) return fallo(res, 400, 'Identificadores inválidos.');
   const rep = req.body?.requiereRepartidor === true;
   const origen = String(req.body?.lugarRecoleccion || '').trim();
-  const destino = null;
-  const comision = Number(req.body?.comisionRepartidor ?? 0);
-  if (rep && (!origen || !Number.isFinite(comision) || comision < 0)) return fallo(res, 400, 'Indica punto de recogida, entrega y comisión válidos.');
+  const comision = rep ? COMISION_FIJA_REPARTIDOR : 0;
+  if (rep && !origen) return fallo(res, 400, 'Indica el punto de recogida para el repartidor.');
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     if (!await tieneRol(db, vendedor, 'vendedor')) { await db.query('ROLLBACK'); return fallo(res, 403, 'No tienes rol de vendedor.'); }
-    const pedido = await db.query(`UPDATE public.pedidos SET estado='En preparación' WHERE id_pedido=$1 AND id_vendedor=$2 AND estado='Pendiente' AND oculto_por_retiro_vendedor=FALSE RETURNING id_pedido, estado, punto_entrega_acordado`, [id, vendedor]);
+    const pedido = await db.query(`UPDATE public.pedidos SET estado='En preparación', aviso_envio_rechazado=FALSE WHERE id_pedido=$1 AND id_vendedor=$2 AND estado='Pendiente' AND oculto_por_retiro_vendedor=FALSE RETURNING id_pedido, estado, punto_entrega_acordado`, [id, vendedor]);
     if (!pedido.rowCount) { await db.query('ROLLBACK'); return fallo(res, 409, 'El pedido ya fue aceptado o no te pertenece.'); }
-    if (rep) await db.query(`INSERT INTO public.pedido_repartos (id_pedido, lugar_recoleccion, punto_entrega, comision, estado) VALUES ($1,$2,$3,$4,'Buscando repartidor')`, [id, origen, pedido.rows[0].punto_entrega_acordado, comision]);
+    if (rep) await db.query(`INSERT INTO public.pedido_repartos (id_pedido, lugar_recoleccion, punto_entrega, comision, estado, confirmacion_comprador) VALUES ($1,$2,$3,$4,'Buscando repartidor','Pendiente')`, [id, origen, pedido.rows[0].punto_entrega_acordado, comision]);
     await db.query('COMMIT');
-    res.json({ pedido: pedido.rows[0], requiereRepartidor: rep, estadoReparto: rep ? 'Buscando repartidor' : null });
+    res.json({ pedido: pedido.rows[0], requiereRepartidor: rep, estadoReparto: rep ? 'Buscando repartidor' : null, confirmacionEnvio: rep ? 'Pendiente' : null, comisionRepartidor: comision });
   } catch (e) { await db.query('ROLLBACK').catch(()=>{}); console.error('Aceptar pedido:',e); fallo(res,500,'No se pudo aceptar el pedido.'); }
   finally { db.release(); }
 }
@@ -50,6 +51,8 @@ export async function repartos(req, res) {
       JOIN public.usuarios c ON c.id_usuario=p.id_comprador
       JOIN public.usuarios v ON v.id_usuario=p.id_vendedor
       WHERE (pr.id_repartidor IS NULL OR pr.id_repartidor=$1)
+        AND p.id_comprador<>$1 AND p.id_vendedor<>$1
+        AND COALESCE(pr.confirmacion_comprador, 'Aceptado') = 'Aceptado'
         AND p.oculto_por_retiro_vendedor=FALSE AND (pr.id_repartidor=$1 OR p.estado NOT IN ('Cancelado','Entregado'))
       ORDER BY pr.fecha_creacion DESC, pr.id_pedido DESC`, [usuario]);
     res.json(r.rows.map(p => ({ ...p, requiereRepartidor:true, repartidorId:p.id_repartidor, repartidorAsignado:p.id_repartidor ? String(usuario) : null,
@@ -65,12 +68,26 @@ export async function aceptarReparto(req, res) {
     const r=await pool.query(`UPDATE public.pedido_repartos pr SET id_repartidor=$2, estado=CASE WHEN pr.estado='Listo' THEN 'Listo' ELSE 'Aceptado' END
       FROM public.pedidos p
       WHERE pr.id_pedido=$1 AND p.id_pedido=pr.id_pedido
+        AND p.id_comprador<>$2 AND p.id_vendedor<>$2
+        AND COALESCE(pr.confirmacion_comprador, 'Aceptado') = 'Aceptado'
         AND pr.id_repartidor IS NULL AND pr.estado IN ('Buscando repartidor','Listo')
         AND NOT EXISTS(SELECT 1 FROM public.reparto_reasignaciones ra WHERE ra.id_pedido=pr.id_pedido AND ra.id_repartidor_anterior=$2)
         AND p.estado NOT IN ('Cancelado','Entregado')
         AND p.oculto_por_retiro_vendedor=FALSE
       RETURNING pr.id_pedido, pr.estado`,[id,usuario]);
-    if (!r.rowCount) return fallo(res,409,'Otro repartidor ya aceptó el pedido.');
+    if (!r.rowCount) {
+      const esPropio = await pool.query(
+        `SELECT 1 FROM public.pedidos WHERE id_pedido=$1 AND (id_comprador=$2 OR id_vendedor=$2) LIMIT 1`,
+        [id, usuario]
+      );
+      if (esPropio.rowCount) return fallo(res, 403, 'No puedes recoger tu propio pedido como repartidor.');
+      const fueExcluido = await pool.query(
+        `SELECT 1 FROM public.reparto_reasignaciones WHERE id_pedido=$1 AND id_repartidor_anterior=$2 LIMIT 1`,
+        [id, usuario]
+      );
+      if (fueExcluido.rowCount) return fallo(res, 409, 'No puedes retomar este pedido');
+      return fallo(res, 409, 'Otro repartidor ya aceptó el pedido.');
+    }
     res.json({pedido:r.rows[0]});
   } catch(e) { console.error('Aceptar reparto:',e); fallo(res,500,'No se pudo aceptar el reparto.'); }
 }
@@ -96,4 +113,97 @@ export async function avanzarReparto(req,res) {
     await db.query('COMMIT');res.json({pedido:{id,estado:cambio.estadoPedido||null,estadoReparto:cambio.nuevo}});
   } catch(e){await db.query('ROLLBACK').catch(()=>{});console.error('Avanzar reparto:',e);fallo(res,500,'No se pudo actualizar el reparto.');}
   finally{db.release();}
+}
+
+export async function responderConfirmacionEnvio(req, res) {
+  const id = Number(req.params.id);
+  const comprador = Number(req.usuario?.id);
+  const aceptar = req.body?.aceptar;
+  if (!entero(id) || !entero(comprador) || typeof aceptar !== 'boolean') {
+    return fallo(res, 400, 'Solicitud de confirmación de envío inválida.');
+  }
+
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const consulta = await db.query(
+      `SELECT p.id_pedido, p.total, COALESCE(p.costo_envio, 0) AS costo_envio,
+              pr.confirmacion_comprador, pr.id_repartidor
+       FROM public.pedidos p
+       JOIN public.pedido_repartos pr ON pr.id_pedido = p.id_pedido
+       WHERE p.id_pedido = $1
+         AND p.id_comprador = $2
+         AND p.estado NOT IN ('Cancelado', 'Entregado')
+         AND p.oculto_por_retiro_vendedor = FALSE
+       FOR UPDATE OF p, pr`,
+      [id, comprador]
+    );
+
+    if (!consulta.rowCount) {
+      await db.query('ROLLBACK');
+      return fallo(res, 404, 'No hay una solicitud de envío pendiente para este pedido.');
+    }
+
+    const fila = consulta.rows[0];
+    if (fila.confirmacion_comprador !== 'Pendiente') {
+      await db.query('ROLLBACK');
+      return fallo(res, 409, 'Ya respondiste a la confirmación de envío de este pedido.');
+    }
+
+    if (aceptar) {
+      await db.query(
+        `UPDATE public.pedido_repartos
+         SET confirmacion_comprador = 'Aceptado', comision = $2
+         WHERE id_pedido = $1`,
+        [id, COMISION_FIJA_REPARTIDOR]
+      );
+
+      let nuevoTotal = Number(fila.total);
+      if (Number(fila.costo_envio) === 0) {
+        const upd = await db.query(
+          `UPDATE public.pedidos
+           SET costo_envio = $2, total = total + $2, aviso_envio_rechazado = FALSE
+           WHERE id_pedido = $1
+           RETURNING total`,
+          [id, COMISION_FIJA_REPARTIDOR]
+        );
+        nuevoTotal = Number(upd.rows[0]?.total ?? nuevoTotal + COMISION_FIJA_REPARTIDOR);
+      }
+
+      await db.query('COMMIT');
+      return res.json({
+        aceptado: true,
+        costoEnvio: COMISION_FIJA_REPARTIDOR,
+        total: nuevoTotal,
+        mensaje: `Confirmaste el envío (+$${COMISION_FIJA_REPARTIDOR}.00 MXN). Ahora se buscará un repartidor para tu pedido.`
+      });
+    }
+
+    await db.query(
+      `DELETE FROM public.pedido_repartos
+       WHERE id_pedido = $1 AND confirmacion_comprador = 'Pendiente' AND id_repartidor IS NULL`,
+      [id]
+    );
+
+    await db.query(
+      `UPDATE public.pedidos
+       SET costo_envio = 0, aviso_envio_rechazado = TRUE
+       WHERE id_pedido = $1`,
+      [id]
+    );
+
+    await db.query('COMMIT');
+    return res.json({
+      aceptado: false,
+      costoEnvio: 0,
+      total: Number(fila.total),
+      mensaje: 'Rechazaste el costo extra de envío. Se avisó al vendedor para que realice la entrega cuando se desocupe.'
+    });
+  } catch (e) {
+    await db.query('ROLLBACK').catch(() => {});
+    console.error('Confirmar envío:', e);
+    return fallo(res, 500, 'No se pudo procesar tu respuesta sobre el envío.');
+  } finally {
+    db.release();
+  }
 }

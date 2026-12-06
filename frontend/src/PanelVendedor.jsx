@@ -7,6 +7,14 @@ import logoCampy from './assets/logo.png';
 
 const DIAS_SEMANA = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const BLOQUES_HORA = Array.from({length:11},(_,i)=>`${String(i+7).padStart(2,'0')}-${String(i+8).padStart(2,'0')}`);
+const formatearNumeroEnBloques4 = (valor = '') =>
+  String(valor).replace(/\D/g, '').slice(0, 20).replace(/(.{4})(?=.)/g, '$1 ');
+
+const esBloqueHorarioPermitido = (dia, bloque) => {
+  if (dia !== 'SÁB' && dia !== 'SAB') return true;
+  const horaFin = Number(String(bloque || '').split('-')[1]);
+  return Number.isFinite(horaFin) && horaFin <= 14;
+};
 
 const AvisoPanelCampy = ({ titulo, mensaje, tipo = 'error', onCerrar, className = '' }) => {
   const estilos = {
@@ -197,6 +205,15 @@ const PanelVendedor = ({
   const [matrizHorario, setMatrizHorario] = useState(usuario?.datosVendedor?.matrizHorario || {});
   const [notaHorario, setNotaHorario] = useState(usuario?.datosVendedor?.notaHorario || '');
 
+  // Estados para datos bancarios de transferencia del vendedor
+  const [datosTransferenciaGuardados, setDatosTransferenciaGuardados] = useState(null);
+  const [bancoTransf, setBancoTransf] = useState('');
+  const [titularTransf, setTitularTransf] = useState('');
+  const [clabeTransf, setClabeTransf] = useState('');
+  const [guardandoTransf, setGuardandoTransf] = useState(false);
+  const [errorTransf, setErrorTransf] = useState('');
+  const [exitoTransf, setExitoTransf] = useState('');
+
   // Estados para el Panel de Aceptar / Declinar Pedido y elegir si necesita Repartidor
   const [pedidoSeleccionado, setPedidoSeleccionado] = useState(null);
   const [modoEntrega, setModoEntrega] = useState('propio'); // 'propio' | 'repartidor'
@@ -215,6 +232,7 @@ const PanelVendedor = ({
   const [filtroPedidosVendedor, setFiltroPedidosVendedor] = useState('todos'); // 'todos' | 'activos' | 'entregados' | 'cancelados'
 
   const alternarCeldaHorario = (dia, bloque) => {
+    if (!esBloqueHorarioPermitido(dia, bloque)) return;
     const clave = `${dia}_${bloque}`;
     setMatrizHorario((prev) => {
       const copia = { ...prev };
@@ -530,7 +548,7 @@ const PanelVendedor = ({
     setCostoParaRepartidor(String(pedido.total || ''));
     setDondeRecogeRepartidor(usuario?.datosVendedor?.ubicacion || 'Kiosco Central / Edificio L');
     setDondeDejaRepartidor(pedido.puntoEntrega || '');
-    setComisionRepartidor('10');
+    setComisionRepartidor('5');
     setModalActivo('gestionarPedido');
   };
 
@@ -547,7 +565,7 @@ const PanelVendedor = ({
         costoProductoRepartidor: pedidoSeleccionado.total,
         lugarRecoleccion: necesitaRep ? dondeRecogeRepartidor.trim() : '',
         puntoEntrega: pedidoSeleccionado.puntoEntrega,
-        comisionRepartidor: necesitaRep ? parseFloat(comisionRepartidor || 10) : 0
+        comisionRepartidor: necesitaRep ? 5 : 0
       });
       setPedidoSeleccionado(null);
       setModalActivo(null);
@@ -647,8 +665,84 @@ const PanelVendedor = ({
     }).catch(error => {
       if (activo) setErrorProducto(error.message);
     });
+
+    fetch(`${API_URL}/api/usuarios/datos-transferencia`, {
+      headers: { Authorization: `Bearer ${token}` }
+    }).then(async respuesta => {
+      if (!respuesta.ok) return null;
+      return respuesta.json();
+    }).then(datos => {
+      if (!activo || !datos) return;
+      const dt = datos.datosTransferencia || null;
+      setDatosTransferenciaGuardados(dt);
+      if (dt) {
+        setBancoTransf(dt.banco || '');
+        setTitularTransf(usuario?.nombre || dt.titular || usuario?.datosVendedor?.nombre || '');
+        setClabeTransf(formatearNumeroEnBloques4(dt.clabe || ''));
+      }
+    }).catch(() => {});
+
     return () => { activo = false; };
   }, [tabActiva]);
+
+  const abrirModalTransferencia = () => {
+    setBancoTransf(datosTransferenciaGuardados?.banco || '');
+    setTitularTransf(usuario?.nombre || usuario?.datosVendedor?.nombre || datosTransferenciaGuardados?.titular || '');
+    setClabeTransf(formatearNumeroEnBloques4(datosTransferenciaGuardados?.clabe || ''));
+    setErrorTransf('');
+    setExitoTransf('');
+    setModalActivo('datosTransferencia');
+  };
+
+  const guardarDatosTransferencia = async (e) => {
+    e.preventDefault();
+    setErrorTransf('');
+    setExitoTransf('');
+    const clabeLimpia = clabeTransf.replace(/[\s-]+/g, '');
+    if (bancoTransf.trim().length < 2) {
+      setErrorTransf('Ingresa el nombre del banco (mínimo 2 caracteres).');
+      return;
+    }
+    if (titularTransf.trim().length < 3) {
+      setErrorTransf('Ingresa el nombre completo del titular.');
+      return;
+    }
+    if (!/^\d{16,20}$/.test(clabeLimpia)) {
+      setErrorTransf('Ingresa una CLABE (18 dígitos) o número de cuenta/tarjeta válido (16 a 20 dígitos).');
+      return;
+    }
+    const token = obtenerTokenSesion();
+    if (!token) {
+      setErrorTransf('Tu sesión ha caducado. Inicia sesión nuevamente.');
+      return;
+    }
+    setGuardandoTransf(true);
+    try {
+      const resp = await fetch(`${API_URL}/api/usuarios/datos-transferencia`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          banco: bancoTransf.trim(),
+          titular: titularTransf.trim(),
+          clabe: clabeLimpia
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.mensaje || 'No se pudieron guardar los datos.');
+      setDatosTransferenciaGuardados(data.datosTransferencia);
+      setExitoTransf('Datos para transferencia guardados correctamente.');
+      setTimeout(() => {
+        setModalActivo(null);
+      }, 900);
+    } catch (err) {
+      setErrorTransf(err.message || 'No se pudieron guardar los datos de transferencia.');
+    } finally {
+      setGuardandoTransf(false);
+    }
+  };
 
   const pedidosPendientesCount = pedidosVendedor.filter(
     (p) => p.estado !== 'Entregado' && p.estado !== 'Cancelado'
@@ -662,13 +756,11 @@ const PanelVendedor = ({
 
   const pedidosVendedorOrdenados = [...pedidosVendedor].sort((a, b) => {
     const prio = (p) => {
-      if (p.estado === 'En el punto de entrega') return 0;
-      if (p.estado === 'En camino') return 1;
-      if (p.estado === 'En preparación' || p.estado === 'Aceptado') return 2;
-      if (p.estado === 'Pendiente') return 3;
-      if (p.estado === 'Entregado') return 4;
-      if (p.estado === 'Cancelado') return 5;
-      return 6;
+      if (p.estado === 'Pendiente') return 0;
+      if (!['Entregado', 'Cancelado'].includes(p.estado)) return 1;
+      if (p.estado === 'Entregado') return 2;
+      if (p.estado === 'Cancelado') return 3;
+      return 4;
     };
     const pa = prio(a);
     const pb = prio(b);
@@ -845,6 +937,38 @@ const PanelVendedor = ({
                     Editar Info
                   </button>
                 </div>
+              </div>
+
+              {/* DATOS PARA TRANSFERENCIA DEL VENDEDOR */}
+              <div className="bg-white rounded-3xl p-4 shadow-sm border border-blue-100 mb-4">
+                <div className="flex justify-between items-center gap-2 mb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg" aria-hidden="true">🏦</span>
+                    <div>
+                      <h3 className="font-black text-sm text-[#0A3895]">Datos para transferencia</h3>
+                      <p className="text-[10px] text-gray-500">Se muestran al comprador si elige pagar por transferencia.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={abrirModalTransferencia}
+                    className="text-[11px] font-bold text-[#0A3895] bg-blue-50 px-2.5 py-1.5 rounded-xl hover:bg-blue-100 transition-colors shrink-0"
+                  >
+                    {datosTransferenciaGuardados ? 'Modificar' : 'Configurar'}
+                  </button>
+                </div>
+
+                {datosTransferenciaGuardados ? (
+                  <div className="bg-[#F4F7FD] rounded-2xl p-3 text-xs text-gray-700 space-y-1">
+                    <p>Banco: <strong className="text-gray-900">{datosTransferenciaGuardados.banco}</strong></p>
+                    <p>Titular: <strong className="text-gray-900">{datosTransferenciaGuardados.titular}</strong></p>
+                    <p>CLABE / Cuenta: <strong className="text-gray-900 font-mono">{formatearNumeroEnBloques4(datosTransferenciaGuardados.clabe)}</strong></p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+                    Aún no has registrado tus datos bancarios para recibir pagos por transferencia.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-2.5 mt-4">
@@ -1074,20 +1198,33 @@ const PanelVendedor = ({
 
                         {/* Info de modalidad de reparto si ya fue aceptado */}
                         {!esNuevoPendiente && !estaCancelado && (
-                          <div className="mb-3 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px]">
-                            {ped.requiereRepartidor ? (
-                              <p className="text-gray-700">
-                                🛵 <span className="font-bold">Con Repartidor:</span>{' '}
-                                {ped.repartidorAsignado ? (
-                                  <span className="text-green-600 font-black">Asignado a {ped.repartidorAsignado}</span>
-                                ) : (
-                                  <span className="text-[#FF8C00] font-bold">Buscando repartidor disponible...</span>
-                                )}
-                              </p>
-                            ) : (
-                              <p className="text-gray-700">
-                                🚶‍♂️ <span className="font-bold">Entrega directa:</span> Tú llevarás este pedido al comprador.
-                              </p>
+                          <div className="mb-3 space-y-2">
+                            <div className="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px]">
+                              {ped.requiereRepartidor ? (
+                                <p className="text-gray-700">
+                                  🛵 <span className="font-bold">Con Repartidor ($5.00):</span>{' '}
+                                  {ped.confirmacionEnvio === 'Pendiente' ? (
+                                    <span className="text-amber-600 font-bold">Esperando que el comprador confirme el costo extra de envío (+$5.00)...</span>
+                                  ) : ped.repartidorAsignado ? (
+                                    <span className="text-green-600 font-black">Asignado a {ped.repartidorAsignado}</span>
+                                  ) : (
+                                    <span className="text-[#FF8C00] font-bold">Buscando repartidor disponible...</span>
+                                  )}
+                                </p>
+                              ) : (
+                                <p className="text-gray-700">
+                                  🚶‍♂️ <span className="font-bold">Entrega directa:</span> Tú llevarás este pedido al comprador.
+                                </p>
+                              )}
+                            </div>
+
+                            {!ped.requiereRepartidor && ped.avisoEnvioRechazado && (
+                              <div className="px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                                <p className="font-black">ℹ️ Envío por repartidor no aceptado</p>
+                                <p className="mt-0.5 leading-snug">
+                                  El comprador no aceptó el costo extra de envío ($5.00). Este pedido regresó a entrega directa para que lo entregues tú cuando te desocupes.
+                                </p>
+                              </div>
                             )}
                           </div>
                         )}
@@ -1471,18 +1608,16 @@ const PanelVendedor = ({
                       </p>
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-gray-600 block mb-1">Propina/Envío Repartidor ($)</label>
-                      <input
-                        type="number"
-                        step="1"
-                        value={comisionRepartidor}
-                        onChange={(e) => setComisionRepartidor(e.target.value)}
-                        placeholder="Ej. 10"
-                        className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none focus:border-[#FF8C00]"
-                        required
-                      />
+                      <label className="text-[10px] font-bold text-gray-600 block mb-1">Envío / Ganancia Repartidor</label>
+                      <p className="w-full bg-white border border-orange-200 rounded-xl px-3 py-2 text-xs font-black text-[#FF8C00]">
+                        $5.00 MXN (fijo)
+                      </p>
                     </div>
                   </div>
+
+                  <p className="text-[10px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-snug">
+                    Este costo fijo de <strong>$5.00 MXN</strong> se cobra al comprador. Antes de publicar el viaje a repartidores, el comprador deberá confirmar si acepta el costo extra; si no lo acepta, el pedido regresará a entrega personal.
+                  </p>
 
                   <div>
                     <label className="text-[10px] font-bold text-gray-600 block mb-1">
@@ -1835,11 +1970,102 @@ const PanelVendedor = ({
           </div>
         )}
 
+        {/* MODAL: DATOS PARA TRANSFERENCIA DEL VENDEDOR */}
+        {modalActivo === 'datosTransferencia' && (
+          <div className="absolute bottom-0 left-0 w-full max-h-[90%] overflow-y-auto bg-white rounded-t-[30px] p-6 pb-10 z-50 animate-[slideUp_0.3s_ease-out]">
+            <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-3"></div>
+            <div className="flex items-center justify-between mb-1">
+              <h2 className="text-lg font-black text-[#0A3895]">Datos para transferencia</h2>
+              <button
+                type="button"
+                onClick={() => setModalActivo(null)}
+                aria-label="Cerrar"
+                className="w-8 h-8 rounded-full bg-gray-100 text-gray-500 font-bold flex items-center justify-center hover:bg-gray-200"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-[11px] text-gray-500 mb-4">
+              Estos datos se mostrarán a los compradores cuando seleccionen transferencia bancaria en tus pedidos.
+            </p>
+
+            <form onSubmit={guardarDatosTransferencia} className="flex flex-col gap-3">
+              <div>
+                <label className="text-[11px] font-bold text-gray-600 block mb-1">Banco</label>
+                <input
+                  type="text"
+                  value={bancoTransf}
+                  onChange={(e) => setBancoTransf(e.target.value)}
+                  maxLength={80}
+                  placeholder="Ej. BBVA, Santander, Nu, Mercado Pago..."
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-800 outline-none focus:border-[#0A3895]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-gray-600 block mb-1">Nombre del titular</label>
+                <input
+                  type="text"
+                  value={titularTransf}
+                  readOnly
+                  tabIndex={-1}
+                  className="w-full bg-gray-100 border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-600 outline-none cursor-not-allowed select-none"
+                />
+                <p className="text-[10px] text-gray-400 mt-1">Se toma automáticamente de tu perfil y no se puede modificar.</p>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-gray-600 block mb-1">CLABE interbancaria o número de cuenta (16 a 20 dígitos)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={clabeTransf}
+                  onChange={(e) => setClabeTransf(formatearNumeroEnBloques4(e.target.value))}
+                  maxLength={24}
+                  placeholder="Ej. 0121 8001 5012 3456 78"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-mono tracking-wider text-gray-800 outline-none focus:border-[#0A3895]"
+                  required
+                />
+              </div>
+
+              {errorTransf && (
+                <p role="alert" className="text-xs text-red-700 bg-red-50 rounded-xl p-2.5">
+                  {errorTransf}
+                </p>
+              )}
+              {exitoTransf && (
+                <p role="status" className="text-xs text-green-800 bg-green-50 rounded-xl p-2.5">
+                  {exitoTransf}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={guardandoTransf}
+                className="w-full bg-[#0A3895] text-white font-black text-sm py-3.5 rounded-xl shadow-md mt-1 disabled:opacity-60"
+              >
+                {guardandoTransf ? 'Guardando...' : 'Guardar datos de transferencia'}
+              </button>
+            </form>
+          </div>
+        )}
+
         {/* MODAL 3: EDITAR DATOS Y CAJA DE HORARIOS DEL VENDEDOR */}
         {modalActivo === 'editarVendedor' && (
           <div className="absolute bottom-0 left-0 w-full max-h-[90%] overflow-y-auto bg-white rounded-t-[30px] p-6 pb-10 z-50 animate-[slideUp_0.3s_ease-out]">
-            <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-4"></div>
-            <h2 className="text-lg font-black text-[#0A3895] mb-3">Editar Datos de Vendedor</h2>
+            <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-3"></div>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-lg font-black text-[#0A3895]">Editar Datos de Vendedor</h2>
+              <button
+                type="button"
+                onClick={() => setModalActivo(null)}
+                aria-label="Cerrar"
+                className="w-8 h-8 rounded-full bg-gray-100 text-gray-500 font-bold flex items-center justify-center hover:bg-gray-200"
+              >
+                ✕
+              </button>
+            </div>
 
             <form onSubmit={guardarCambiosVendedor} className="flex flex-col gap-3">
               <div>
@@ -1898,24 +2124,32 @@ const PanelVendedor = ({
                     <React.Fragment key={bloque}>
                       <div className="text-[9px] font-bold text-gray-500 py-1">{bloque}</div>
                       {DIAS_SEMANA.map((dia) => {
-                        const activo = !!matrizHorario[`${dia}_${bloque}`];
+                        const permitido = esBloqueHorarioPermitido(dia, bloque);
+                        const activo = permitido && !!matrizHorario[`${dia}_${bloque}`];
                         return (
                           <button
                             type="button"
                             key={`${dia}_${bloque}`}
+                            disabled={!permitido}
+                            title={!permitido ? 'Sábados disponible solo hasta las 2:00 p. m.' : undefined}
                             onClick={() => alternarCeldaHorario(dia, bloque)}
-                            className={`h-6 rounded-md text-[9px] font-black transition-all border ${activo
-                              ? 'bg-[#FF8C00] text-white border-[#FF8C00] shadow-xs'
-                              : 'bg-white text-gray-300 border-gray-200 hover:border-blue-300'
+                            className={`h-6 rounded-md text-[9px] font-black transition-all border ${!permitido
+                              ? 'bg-gray-100 text-gray-300 border-gray-100 cursor-not-allowed'
+                              : activo
+                                ? 'bg-[#FF8C00] text-white border-[#FF8C00] shadow-xs'
+                                : 'bg-white text-gray-300 border-gray-200 hover:border-blue-300'
                               }`}
                           >
-                            {activo ? '✓' : ''}
+                            {!permitido ? '—' : activo ? '✓' : ''}
                           </button>
                         );
                       })}
                     </React.Fragment>
                   ))}
                 </div>
+                <p className="text-[10px] text-gray-500 mt-1.5">
+                  Lunes a viernes (7:00–18:00) · Sábados hasta las 2:00 p. m. (Domingos cerrado).
+                </p>
                 <input
                   type="text"
                   value={notaHorario}

@@ -15,6 +15,11 @@ import {
 
 const DIAS_SEMANA = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
 const BLOQUES_HORA = Array.from({length:11},(_,i)=>`${String(i+7).padStart(2,'0')}-${String(i+8).padStart(2,'0')}`);
+const esBloqueHorarioPermitido = (dia, bloque) => {
+  if (dia !== 'SÁB' && dia !== 'SAB') return true;
+  const horaFin = Number(String(bloque || '').split('-')[1]);
+  return Number.isFinite(horaFin) && horaFin <= 14;
+};
 const OPCIONES_CARRERA = [
   'Licenciatura en Administración',
   'Contador Público',
@@ -278,6 +283,7 @@ React.useEffect(() => {
   const [zonasRep, setZonasRep] = useState(usuario?.datosRepartidor?.zonas || 'Todos los edificios y canchas');
 
   const alternarCeldaHorario = (dia, bloque) => {
+    if (!esBloqueHorarioPermitido(dia, bloque)) return;
     const clave = `${dia}_${bloque}`;
     setErrorHorario('');
     setMatrizHorario((prev) => {
@@ -629,7 +635,17 @@ React.useEffect(() => {
         {modalActivo === 'altaVendedor' && (
           <div className="absolute bottom-0 left-0 w-full max-h-[92%] overflow-y-auto bg-white rounded-t-[30px] p-5 pb-8 z-50 animate-[slideUp_0.3s_ease-out]">
             <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-3"></div>
-            <h2 className="text-lg font-black text-[#0A3895]">Alta de Vendedor</h2>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <h2 className="text-lg font-black text-[#0A3895]">Alta de Vendedor</h2>
+              <button
+                type="button"
+                onClick={() => setModalActivo(null)}
+                aria-label="Cerrar registro de vendedor"
+                className="w-8 h-8 rounded-full bg-gray-100 text-gray-500 font-bold flex items-center justify-center hover:bg-gray-200 shrink-0"
+              >
+                ✕
+              </button>
+            </div>
             <p className="text-[11px] text-gray-500 mb-3">
               Tu solicitud se enviará a un moderador. Solo podrás acceder al panel de vendedor cuando sea aprobada.
             </p>
@@ -713,25 +729,34 @@ React.useEffect(() => {
                       <div className="text-[8px] font-bold text-gray-500 py-1">{bloque}</div>
                       {DIAS_SEMANA.map((dia) => {
                         const clave = `${dia}_${bloque}`;
-                        const seleccionado = !!matrizHorario[clave];
+                        const permitido = esBloqueHorarioPermitido(dia, bloque);
+                        const seleccionado = permitido && !!matrizHorario[clave];
                         return (
                           <button
                             type="button"
                             key={clave}
+                            disabled={!permitido}
+                            title={!permitido ? 'Sábados disponible solo hasta las 2:00 p. m.' : undefined}
                             onClick={() => alternarCeldaHorario(dia, bloque)}
                             className={`h-6 rounded border text-[9px] font-black transition-all flex items-center justify-center ${
-                              seleccionado
-                                ? 'bg-[#FF8C00] text-white border-[#FF8C00] shadow-xs scale-95'
-                                : 'bg-gray-50 text-transparent border-gray-200 hover:border-blue-300'
+                              !permitido
+                                ? 'bg-gray-100 text-gray-300 border-gray-100 cursor-not-allowed'
+                                : seleccionado
+                                  ? 'bg-[#FF8C00] text-white border-[#FF8C00] shadow-xs scale-95'
+                                  : 'bg-gray-50 text-transparent border-gray-200 hover:border-blue-300'
                             }`}
                           >
-                            ✓
+                            {!permitido ? '—' : '✓'}
                           </button>
                         );
                       })}
                     </React.Fragment>
                   ))}
                 </div>
+
+                <p className="text-[9px] text-gray-500 mt-1.5">
+                  Lunes a viernes (7:00–18:00) · Sábados hasta las 2:00 p. m. (Domingos cerrado).
+                </p>
 
                 <p className="text-[10px] text-[#0A3895] font-bold mt-2">Vista previa: {formatearResumenHorario(matrizHorario)}</p>
                 <div className="mt-2 flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-gray-200">

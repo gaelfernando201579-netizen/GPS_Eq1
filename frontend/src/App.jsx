@@ -129,7 +129,7 @@ const ESTILOS_NOTIFICACIONES = `
     animation: campyToastTiempo 5s linear forwards;
   }
   @media (max-width: 480px) {
-    .campy-toast-contenedor { top: 12px; left: 12px; right: 12px; width: auto; }
+    .campy-toast-contenedor { top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; width: auto; }
     .campy-toast { padding: 14px 13px 17px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -484,7 +484,14 @@ function App() {
         if (vigente) setServidorDespertando(true);
       }, 2000);
       try {
-        const respuesta = await fetch(`${API_URL}/api/productos`);
+        let respuesta;
+        try {
+          respuesta = await fetch(`${API_URL}/api/productos`);
+        } catch {
+          // Si Render estaba despertando y cortó la primera conexión, reintentar una vez
+          await new Promise((r) => setTimeout(r, 1500));
+          respuesta = await fetch(`${API_URL}/api/productos`);
+        }
         if (!respuesta.ok) throw new Error('No fue posible consultar el catálogo.');
         const datos = await respuesta.json();
         if (!Array.isArray(datos)) throw new Error('La respuesta del catálogo no es válida.');
@@ -870,6 +877,7 @@ function App() {
     if (!Array.isArray(datos)) throw new Error('Respuesta de repartos inválida.');
     setPedidosRepartidor(datos);
     setErrorRepartos('');
+    return datos;
   };
 
   const procesarCompra = async (itemsComprados, datosEntrega) => {
@@ -1204,10 +1212,51 @@ function App() {
     return resultado;
   };
 
+  const responderConfirmacionEnvio = async (pedidoId, aceptar) => {
+    try {
+      const resultado = await solicitarRepartoAPI(`/pedido/${pedidoId}/confirmar-envio`, 'PATCH', {
+        aceptar: Boolean(aceptar)
+      });
+      await refrescarPedidos();
+      mostrarNotificacion(
+        aceptar ? 'exito' : 'info',
+        aceptar ? 'Envío confirmado (+$5.00)' : 'Entrega devuelta al vendedor',
+        resultado?.mensaje ||
+          (aceptar
+            ? 'Aceptaste el costo extra de $5.00 MXN. Ahora se buscará un repartidor.'
+            : 'Se avisó al vendedor para que realice la entrega cuando se desocupe.')
+      );
+      return resultado;
+    } catch (error) {
+      mostrarNotificacion('error', 'No se pudo procesar tu respuesta', error.message || 'Inténtalo nuevamente.');
+      throw error;
+    }
+  };
+
   const tomarPedidoRepartidor = async (pedidoId) => {
-    const resultado = await solicitarRepartoAPI(`/${pedidoId}/aceptar`, 'PATCH');
-    await refrescarRepartos();
-    return resultado;
+    try {
+      const resultado = await solicitarRepartoAPI(`/${pedidoId}/aceptar`, 'PATCH');
+      await refrescarRepartos();
+      return resultado;
+    } catch (error) {
+      const msg = String(error?.message || '');
+      if (msg.toLowerCase().includes('otro repartidor')) {
+        try {
+          const listaActual = await refrescarRepartos();
+          const pedidoSigueLibre = listaActual.some(
+            (p) => Number(p.id) === Number(pedidoId) && !p.repartidorId
+          );
+          if (pedidoSigueLibre) {
+            throw new Error('No puedes retomar este pedido');
+          }
+        } catch (errCheck) {
+          if (errCheck?.message === 'No puedes retomar este pedido') {
+            throw errCheck;
+          }
+        }
+      }
+      throw error;
+    }
   };
 
   return (
@@ -1216,11 +1265,11 @@ function App() {
       {servidorDespertando && (
         <div
           role="status"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[100000] w-[calc(100%-24px)] max-w-[380px] bg-[#0A3895] text-white px-4 py-3 rounded-2xl shadow-xl border border-blue-400/40 flex items-center gap-3"
+          className="campy-banner-servidor fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[100000] w-[calc(100%-24px)] max-w-[380px] bg-[#0A3895] text-white px-4 py-3 rounded-2xl shadow-xl border border-blue-300/40 flex items-center gap-3 pointer-events-none"
         >
           <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-black leading-tight">Conectando con el servidor...</p>
+            <p className="text-xs font-black text-white leading-tight">Conectando con el servidor...</p>
             <p className="text-[11px] text-blue-100 leading-snug mt-0.5">
               El servidor está despertando, esto puede tardar unos segundos la primera vez.
             </p>
@@ -1289,6 +1338,7 @@ function App() {
           actualizandoPedidos={actualizandoPedidos}
           refrescarPedidos={refrescarPedidos}
           cambiarEstadoPedido={conNotificacion(confirmarRecepcionPedido, 'Recepción confirmada', 'Tu pedido se marcó como entregado.')}
+          responderConfirmacionEnvio={responderConfirmacionEnvio}
           onCalificacionGuardada={() => setRecargaCatalogo(n => n + 1)}
           irAInicio={() => setPantallaActual('home')}
           irAPerfil={() => setPantallaActual('perfil')}
